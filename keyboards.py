@@ -1,11 +1,31 @@
 from pyrogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 
 def start_keyboard():
-    return InlineKeyboardMarkup(
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton("Help", callback_data="help_menu"),
+         InlineKeyboardButton("About", callback_data="about_menu")]
+    ])
+
+def search_results_keyboard(results, query_id, current_page, has_next):
+    buttons = []
+    for item in results:
+        buttons.append([InlineKeyboardButton(item['title'], callback_data=f"dl_{item['id']}")])
+    
+    nav_buttons = []
+    if current_page > 1:
+        nav_buttons.append(InlineKeyboardButton("⬅️ Prev", callback_data=f"pg_{query_id}_{current_page - 1}"))
+    if has_next:
+        nav_buttons.append(InlineKeyboardButton("Next ➡️", callback_data=f"pg_{query_id}_{current_page + 1}"))
+        
+    if nav_buttons:
+        buttons.append(nav_buttons)
+        
+    return InlineKeyboardMarkup(buttons)
+
+def confirm_anime_keyboard(item_id):
+    return InlineKeyboardMarkup([
         [
-            [
-                InlineKeyboardButton("Help", callback_data="help_menu"),
-                InlineKeyboardButton("About", callback_data="about_menu")
-            ]
+            InlineKeyboardButton("✅ Confirm", callback_data=f"confirm_{item_id}"),
+            InlineKeyboardButton("✏️ Overwrite", callback_data=f"overwrite_{item_id}")
         ]
-    )
+    ])
