@@ -43,13 +43,21 @@ jobs:
           QUALITY: ${{ github.event.inputs.quality }}
           BOT_TOKEN: ${{ github.event.inputs.bot_token }}
         run: |
-          # 1. Start the virtual display on port 99
           Xvfb :99 -screen 0 1920x1080x24 &
           export DISPLAY=:99
-          
-          # 2. Start the Window Manager so Chrome gets proper focus/coordinates
           fluxbox &
-          
-          # 3. Give it a second to boot, then run the scraper
           sleep 2
+          
+          # Create a directory for screenshots
+          mkdir -p screenshots
+          
+          # Run the scraper (It will save images into /screenshots)
           python action_bypasser.py
+
+      # This step uploads the screenshots so you can download them from GitHub
+      - name: Upload Screenshots
+        uses: actions/upload-artifact@v3
+        if: always() # Upload even if the script crashes
+        with:
+          name: Bypass-Screenshots
+          path: screenshots/
