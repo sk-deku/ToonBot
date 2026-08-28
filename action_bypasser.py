@@ -21,16 +21,10 @@ def update_status(text):
 
 def bypass_link(url: str, target_domain: str):
     
-    custom_args = (
-        "--disable-dev-shm-usage "
-        "--disable-blink-features=AutomationControlled "
-        "--disable-webrtc-hw-encoding "
-        "--disable-webrtc-hw-decoding"
-    )
-
-    with SB(uc=True, headless=False, page_load_strategy="normal", chromium_arg=custom_args) as sb:
+    # We only use the absolute bare minimum Docker flags. 
+    # Let SeleniumBase UC handle the stealth naturally!
+    with SB(uc=True, headless=False, page_load_strategy="normal", chromium_arg="--disable-dev-shm-usage --no-sandbox") as sb:
         sb.maximize_window()
-        sb.execute_cdp_cmd("Emulation.setTimezoneOverride", {"timezoneId": "America/New_York"})
         
         max_retries = 8
         success = False
@@ -53,6 +47,7 @@ def bypass_link(url: str, target_domain: str):
         # STEP 1: INITIAL REDIRECT
         # ==========================================
         for attempt in range(max_retries):
+            # uc_open_with_reconnect safely drops CDP connections while loading
             sb.uc_open_with_reconnect(url, reconnect_time=3)
             sb.sleep(2) 
             
@@ -125,51 +120,47 @@ def bypass_link(url: str, target_domain: str):
             
             token_val = sb.get_attribute(cf_input, "value")
             if not (token_val and len(token_val) > 10):
-                
                 cf_solved = False
                 
-                # 🛑 NEW: Ad-Clearing CF Loop (Tries up to 6 times to pierce the ad shield)
+                # Try clicking up to 6 times in case ads block the widget
                 for cf_attempt in range(6):
                     update_status(f"📺 **{QUALITY}**\n🛡️ Step 3: Clicking CF (Attempt {cf_attempt+1}/6)...")
                     pages_before = len(sb.driver.window_handles)
                     
                     try:
+                        # Built-in SB method avoids CDP leaks while clicking
                         sb.uc_gui_click_captcha()
-                    except Exception:
-                        pass
+                    except: pass
                         
-                    sb.sleep(2) # Give ad time to spawn or CF time to react
+                    sb.sleep(2) 
                     
-                    # CHECK 1: Did an Ad pop up?
+                    # Did an Ad pop up?
                     if len(sb.driver.window_handles) > pages_before:
-                        print("🚫 Ad shield intercepted Cloudflare click! Closing ad...")
                         close_ads(main_tab)
                         sb.sleep(1)
-                        continue # Loop restarts and strikes again!
+                        continue 
                     
-                    # CHECK 2: No Ad spawned. Did we get the Token?
+                    # Check if Token Generated
                     sb.save_screenshot(f"screenshots/2_after_cf_click_{cf_attempt}.png")
-                    for _ in range(12): # Wait up to 12s for CF to verify the click
+                    for _ in range(12): 
                         token_val = sb.get_attribute(cf_input, "value")
                         if token_val and len(token_val) > 10:
                             cf_solved = True
                             break
                         sb.sleep(1)
                         
-                    if cf_solved:
-                        break # CF is passed! Break the loop.
+                    if cf_solved: break
                         
                 if not cf_solved:
                     sb.save_screenshot("screenshots/3_cf_timeout_error.png")
                     return False, "Cloudflare Token was not generated. Blocked by ads or IP."
             
-            # Post CF Submit Button
             post_cf_btn = 'button#invisibleCaptchaShortlink, button[data-ref="captcha"], button:contains("I am not a robot")'
             try:
                 sb.wait_for_element_visible(post_cf_btn, timeout=4)
                 for _ in range(5):
                     try: sb.click(post_cf_btn)
-                    except: sb.js_click(post_cf_btn) # js_click pieces ad shields instantly!
+                    except: sb.js_click(post_cf_btn)
                     sb.sleep(2)
                     close_ads(main_tab)
                     if not sb.is_element_visible(post_cf_btn): break
