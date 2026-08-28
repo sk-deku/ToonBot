@@ -20,12 +20,20 @@ def update_status(text):
     requests.post(url, json=payload)
 
 def bypass_link(url: str, target_domain: str):
-    # Removed pyvirtualdisplay. GitHub Actions Bash is handling DISPLAY=:99
     
-    with SB(uc=True, headless=False, page_load_strategy="normal", chromium_arg="--disable-dev-shm-usage") as sb:
-        
-        # Maximize window so mouse coordinates match perfectly
+    # ADDED: Stronger Stealth Args for GitHub IP Evasion
+    custom_args = (
+        "--disable-dev-shm-usage "
+        "--disable-blink-features=AutomationControlled "
+        "--disable-webrtc-hw-encoding "
+        "--disable-webrtc-hw-decoding"
+    )
+
+    with SB(uc=True, headless=False, page_load_strategy="normal", chromium_arg=custom_args) as sb:
         sb.maximize_window()
+        
+        # Inject realistic human timezone and language (GitHub uses UTC/Server defaults usually)
+        sb.execute_cdp_cmd("Emulation.setTimezoneOverride", {"timezoneId": "America/New_York"})
         
         max_retries = 8
         success = False
@@ -79,7 +87,9 @@ def bypass_link(url: str, target_domain: str):
                 close_ads(main_tab)
                 break
                 
-        if not success: return False, "Failed to reach target."
+        if not success: 
+            sb.save_screenshot("screenshots/error_step1.png")
+            return False, "Failed to reach target."
 
         # STEP 2
         update_status(f"📺 **{QUALITY}**\n⏳ Step 2: Waiting for Continue Button...")
@@ -107,13 +117,24 @@ def bypass_link(url: str, target_domain: str):
         sb.sleep(4) 
         
         if sb.is_element_present(cf_input):
+            # Take a screenshot right before attempting to click CF
+            sb.save_screenshot("screenshots/1_before_cf_click.png")
+            
             token_val = sb.get_attribute(cf_input, "value")
             if not (token_val and len(token_val) > 10):
                 try:
-                    # The Window Manager (Fluxbox) ensures this mouse click hits perfectly!
+                    # Execute the click
                     sb.uc_gui_click_captcha()
+                    
+                    # Take a screenshot immediately after clicking
+                    sb.save_screenshot("screenshots/2_after_cf_click.png")
+                    
+                    # Wait for token
                     sb.wait_for_element_present(f'{cf_input}[value]', timeout=30)
-                except Exception as e: return False, str(e)
+                except Exception as e: 
+                    # Take a final screenshot of the failed state
+                    sb.save_screenshot("screenshots/3_cf_timeout_error.png")
+                    return False, str(e)
             
             post_cf_btn = 'button#invisibleCaptchaShortlink, button[data-ref="captcha"], button:contains("I am not a robot")'
             try:
@@ -136,7 +157,9 @@ def bypass_link(url: str, target_domain: str):
             elif sb.is_element_visible('//button[contains(text(), "Get Link")]'): get_link_selector = '//button[contains(text(), "Get Link")]'; break
             sb.sleep(0.5)
         
-        if not get_link_selector: return False, "Timeout waiting for Get Link."
+        if not get_link_selector: 
+            sb.save_screenshot("screenshots/error_step4.png")
+            return False, "Timeout waiting for Get Link."
         
         final_url = None
         for _ in range(5):
