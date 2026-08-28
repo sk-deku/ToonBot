@@ -107,4 +107,4 @@ async def get_direct_links(episode_url: str):
                         "url": "https://archive.toonworld4all.me" + target_file.get("link")
                     })
                     
-            return selected_linksz
+            return selected_links
