@@ -23,8 +23,8 @@ def update_status(text):
 def bypass_link(url: str, target_domain: str):
     with Display(visible=0, size=(1280, 720)):
         
-        # FIXED: no_sandbox is applied by default in linux. Use chromium_arg for extra flags
-        with SB(uc=True, headless=False, page_load_strategy="none", chromium_arg="--disable-dev-shm-usage") as sb:
+        # FIX 1: Switched to 'normal' page load. CF needs its background JS to finish loading before you click!
+        with SB(uc=True, headless=False, page_load_strategy="normal", chromium_arg="--disable-dev-shm-usage") as sb:
             max_retries = 8
             success = False
             domain_prefix = target_domain.split('.')[0]
@@ -43,11 +43,14 @@ def bypass_link(url: str, target_domain: str):
 
             # STEP 1
             for attempt in range(max_retries):
-                sb.uc_open_with_reconnect(url, reconnect_time=2)
+                sb.uc_open_with_reconnect(url, reconnect_time=3)
+                sb.sleep(2) # Give the redirect page time to render
+                
                 try:
                     manual_xpath = '//div[contains(text(), "Manual System")]'
-                    sb.wait_for_element_visible(manual_xpath, timeout=3)
+                    sb.wait_for_element_visible(manual_xpath, timeout=4)
                     sb.click(manual_xpath)
+                    sb.sleep(1)
                 except: pass
                 
                 try:
@@ -56,7 +59,9 @@ def bypass_link(url: str, target_domain: str):
                     sb.click(btn_xpath)
                 except: pass
                 
-                for _ in range(20):
+                sb.sleep(5) # Let the external redirect happen naturally
+                
+                for _ in range(15):
                     for handle in sb.driver.window_handles:
                         try:
                             sb.driver.switch_to.window(handle)
@@ -65,7 +70,7 @@ def bypass_link(url: str, target_domain: str):
                                 break
                         except: pass
                     if main_tab: break
-                    sb.sleep(0.5)
+                    sb.sleep(1)
                 
                 if main_tab:
                     success = True
@@ -78,12 +83,12 @@ def bypass_link(url: str, target_domain: str):
             update_status(f"📺 **{QUALITY}**\n⏳ Step 2: Waiting for Continue Button...")
             continue_selector = 'button[data-ref="continue"]'
             sb.wait_for_element_visible(continue_selector, timeout=10)
-            sb.wait_for_attribute_not_present(continue_selector, 'disabled', timeout=15)
+            sb.wait_for_attribute_not_present(continue_selector, 'disabled', timeout=20)
             
             for _ in range(5):
                 try: sb.click(continue_selector)
                 except: sb.js_click(continue_selector)
-                sb.sleep(0.5) 
+                sb.sleep(2) 
                 close_ads(main_tab)
                 
                 current_url = sb.get_current_url()
@@ -96,22 +101,27 @@ def bypass_link(url: str, target_domain: str):
             # STEP 3
             update_status(f"📺 **{QUALITY}**\n🛡️ Step 3: Solving Cloudflare Turnstile...")
             cf_input = 'input[name="cf-turnstile-response"]'
-            sb.sleep(1) 
+            
+            # FIX 2: Wait 4 seconds for CF to fully initialize its security modules
+            sb.sleep(4) 
+            
             if sb.is_element_present(cf_input):
                 token_val = sb.get_attribute(cf_input, "value")
                 if not (token_val and len(token_val) > 10):
                     try:
                         sb.uc_gui_click_captcha()
-                        sb.wait_for_element_present(f'{cf_input}[value]', timeout=25)
+                        # Wait for the token generation
+                        sb.wait_for_element_present(f'{cf_input}[value]', timeout=30)
                     except Exception as e: return False, str(e)
                 
-                post_cf_btn = 'button#invisibleCaptchaShortlink, button[data-ref="captcha"]'
+                # FIX 3: Expanded post-CF button selectors
+                post_cf_btn = 'button#invisibleCaptchaShortlink, button[data-ref="captcha"], button:contains("I am not a robot")'
                 try:
-                    sb.wait_for_element_visible(post_cf_btn, timeout=3)
+                    sb.wait_for_element_visible(post_cf_btn, timeout=4)
                     for _ in range(5):
                         try: sb.click(post_cf_btn)
                         except: sb.js_click(post_cf_btn)
-                        sb.sleep(0.5)
+                        sb.sleep(2)
                         close_ads(main_tab)
                         if not sb.is_element_visible(post_cf_btn): break
                 except: pass
@@ -119,7 +129,7 @@ def bypass_link(url: str, target_domain: str):
             # STEP 4
             update_status(f"📺 **{QUALITY}**\n⏳ Step 4: Waiting 7 seconds for 'Get Link'...")
             get_link_selector = None
-            for _ in range(40):
+            for _ in range(30): # 15 seconds max wait
                 if sb.is_element_visible('a:contains("Get Link")'): get_link_selector = 'a:contains("Get Link")'; break
                 elif sb.is_element_visible('button:contains("Get Link")'): get_link_selector = 'button:contains("Get Link")'; break
                 elif sb.is_element_visible('//a[contains(text(), "Get Link")]'): get_link_selector = '//a[contains(text(), "Get Link")]'; break
@@ -132,11 +142,11 @@ def bypass_link(url: str, target_domain: str):
             for _ in range(5):
                 try: sb.click(get_link_selector)
                 except: sb.js_click(get_link_selector)
-                sb.sleep(1)
+                sb.sleep(3) # Give redirect time
                 close_ads(main_tab)
                 
                 try:
-                    for _ in range(10): 
+                    for _ in range(15): 
                         current_url = sb.get_current_url()
                         if "http" in current_url and domain_prefix not in current_url:
                             final_url = current_url

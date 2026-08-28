@@ -84,7 +84,7 @@ def _sync_process_link(url: str, target_domain: str):
             sb.wait_for_element_visible(continue_selector, timeout=15)
             sb.wait_for_attribute_not_present(continue_selector, 'disabled', timeout=15)
             
-            for click_attempt in range(5):
+            for click_attempt in range(2):
                 try:
                     sb.click(continue_selector)
                 except Exception:
@@ -96,7 +96,7 @@ def _sync_process_link(url: str, target_domain: str):
                 current_url = sb.get_current_url()
                 if domain_prefix not in current_url:
                     sb.go_back()
-                    sb.wait_for_attribute_not_present(continue_selector, 'disabled', timeout=10)
+                    sb.wait_for_attribute_not_present(continue_selector, 'disabled', timeout=3)
                 else:
                     if not sb.is_element_visible(continue_selector):
                         print("✅ Successfully submitted first form!")
@@ -149,7 +149,7 @@ def _sync_process_link(url: str, target_domain: str):
             get_link_selector = None
             
             # ⚡ Check manually every 0.5s instead of relying on blocking Selenium waits
-            for _ in range(40): # Max 20 seconds
+            for _ in range(14): # Max 20 seconds
                 if sb.is_element_visible('a:contains("Get Link")'):
                     get_link_selector = 'a:contains("Get Link")'
                     break
@@ -163,7 +163,7 @@ def _sync_process_link(url: str, target_domain: str):
                     get_link_selector = '//button[contains(text(), "Get Link")]'
                     break
                 
-                sb.sleep(0.5)
+                sb.sleep(0.2)
             
             if not get_link_selector:
                 return False, "❌ Timed out waiting for 'Get Link' button."
