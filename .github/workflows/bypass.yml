@@ -29,11 +29,11 @@ jobs:
       - name: Install System Dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y xvfb python3-tk python3-dev x11-utils scrot
+          sudo apt-get install -y xvfb fluxbox python3-tk python3-dev x11-utils scrot
 
       - name: Install Python Dependencies
         run: |
-          pip install seleniumbase pyvirtualdisplay requests
+          pip install seleniumbase requests
           
       - name: Run Bypasser Script
         env:
@@ -42,4 +42,14 @@ jobs:
           REDIRECT_URL: ${{ github.event.inputs.redirect_url }}
           QUALITY: ${{ github.event.inputs.quality }}
           BOT_TOKEN: ${{ github.event.inputs.bot_token }}
-        run: python action_bypasser.py
+        run: |
+          # 1. Start the virtual display on port 99
+          Xvfb :99 -screen 0 1920x1080x24 &
+          export DISPLAY=:99
+          
+          # 2. Start the Window Manager so Chrome gets proper focus/coordinates
+          fluxbox &
+          
+          # 3. Give it a second to boot, then run the scraper
+          sleep 2
+          python action_bypasser.py
