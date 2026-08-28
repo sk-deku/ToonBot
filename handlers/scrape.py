@@ -5,6 +5,7 @@ from utils.scraper import search_toonworld, get_episodes, get_direct_links
 from utils.state import SEARCH_CACHE, QUERY_CACHE, USER_STATE
 from keyboards import search_results_keyboard, confirm_anime_keyboard
 from utils.bypasser import process_toonworld_link
+from utils.github import trigger_bypass_action
 
 # ---------------------------------------------
 # 1. SEARCHING
@@ -121,7 +122,7 @@ async def confirm_handler(client: Client, query: CallbackQuery):
 
 
 # ---------------------------------------------
-# 4. PROCESSING & BYPASSING
+# 4. PROCESSING & TRIGGERING GITHUB ACTIONS
 # ---------------------------------------------
 @Client.on_message(filters.text & filters.private)
 async def process_episodes(client: Client, message: Message):
@@ -129,13 +130,12 @@ async def process_episodes(client: Client, message: Message):
     state = USER_STATE.get(user_id)
     
     if not state or state.get("step") != "AWAITING_EPISODES":
-        return # Not waiting for input
+        return 
         
     input_text = message.text.strip()
     ep_indices = set()
     
     try:
-        # Parse ranges (1-4) and commas (1,2,5)
         for part in input_text.split(","):
             if "-" in part:
                 start, end = map(int, part.split("-"))
@@ -153,42 +153,36 @@ async def process_episodes(client: Client, message: Message):
         await message.reply_text("❌ No valid episodes selected.")
         return
         
-    await message.reply_text(f"🚀 Starting process for {len(valid_indices)} episodes...")
+    await message.reply_text(f"🚀 Scraping links for {len(valid_indices)} episodes...")
     
     anime_name = state["anime_name"]
     season = state["season"]
     
     for idx in valid_indices:
         ep_data = episodes[idx - 1]
-        status = await message.reply_text(f"🔄 Extracting links for **Episode {idx}**...")
+        status = await message.reply_text(f"🔄 Extracting shortener links for **Episode {idx}**...")
         
-        # Get specific qualities
+        # 1. Scrape the redirect links from WordPress
         links = await get_direct_links(ep_data["url"])
         
         if not links:
             await status.edit_text(f"❌ Failed to find expected qualities for Episode {idx}.")
             continue
             
-        final_msg = f"**Anime -** {anime_name}\n**Season -** {season}\n**Episode -** {idx:02d}\n\n"
+        # 2. Fire the heavy bypassing task to GitHub Actions!
+        await status.edit_text(f"☁️ Links extracted for Episode {idx}!\nSending to **GitHub Actions Cloud** for Cloudflare Bypass...")
         
-        for link in links:
-            quality = link['quality']
-            redirect_url = link['url']
-            
-            await status.edit_text(f"🔄 Bypassing **{quality}**...")
-            
-            success, final_url = await process_toonworld_link(redirect_url, "exeygo.com")
-            
-            final_msg += f"📺 **{quality}**\n"
-            final_msg += f"🔗 Redirect: `{redirect_url}`\n"
-            
-            if success:
-                final_msg += f"📥 Download: `{final_url}`\n\n"
-            else:
-                final_msg += f"❌ Failed to bypass.\n\n"
-                
-        await status.edit_text(final_msg, disable_web_page_preview=True)
+        success = await trigger_bypass_action(
+            chat_id=user_id,
+            anime_name=anime_name,
+            season=season,
+            episode=idx,
+            links=links
+        )
         
-    # Clear state when done
+        if success:
+            await status.edit_text(f"✅ **Episode {idx} processing in Cloud.**\n\nGitHub will send you the final links automatically once bypassed (Usually takes 30-60 seconds)!")
+        else:
+            await status.edit_text(f"❌ Failed to trigger GitHub Actions for Episode {idx}. Check Koyeb logs.")
+        
     USER_STATE.pop(user_id, None)
-    await message.reply_text("✅ All selected episodes have been processed!")

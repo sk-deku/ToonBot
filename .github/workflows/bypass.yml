@@ -1,0 +1,54 @@
+name: Cloudflare Bypasser
+
+on:
+  workflow_dispatch:
+    inputs:
+      chat_id:
+        description: 'Telegram Chat ID'
+        required: true
+      anime_name:
+        description: 'Anime Name'
+        required: true
+      season:
+        description: 'Season'
+        required: true
+      episode:
+        description: 'Episode Number'
+        required: true
+      links_json:
+        description: 'JSON list of links to bypass'
+        required: true
+      bot_token:
+        description: 'Telegram Bot Token'
+        required: true
+
+jobs:
+  bypass:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v3
+
+      - name: Set up Python
+        uses: actions/setup-python@v4
+        with:
+          python-version: '3.11'
+
+      - name: Install System Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb python3-tk python3-dev x11-utils scrot
+
+      - name: Install Python Dependencies
+        run: |
+          pip install seleniumbase pyvirtualdisplay requests
+          
+      - name: Run Bypasser Script
+        env:
+          CHAT_ID: ${{ github.event.inputs.chat_id }}
+          ANIME_NAME: ${{ github.event.inputs.anime_name }}
+          SEASON: ${{ github.event.inputs.season }}
+          EPISODE: ${{ github.event.inputs.episode }}
+          LINKS_JSON: ${{ github.event.inputs.links_json }}
+          BOT_TOKEN: ${{ github.event.inputs.bot_token }}
+        run: python action_bypasser.py

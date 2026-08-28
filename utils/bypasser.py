@@ -9,12 +9,12 @@ def _sync_process_link(url: str, target_domain: str):
     """
     with Display(visible=0, size=(1280, 720)):
         
-        # 🛑 SPEED HACK: page_load_strategy="none" prevents the bot from waiting for ads/pages to fully load!
+        # 🛑 SPEED HACK: page_load_strategy="none" prevents the bot from waiting for ads/pages to fully load
         with SB(uc=True, headless=False, page_load_strategy="none") as sb:
             max_retries = 8
             success = False
             domain_prefix = target_domain.split('.')[0]
-            main_tab = None # Will store the exact ID of the shortener tab
+            main_tab = None 
             
             print(f"\n⚡ [SB-UC] Starting ULTRA-FAST bypass for: {url}")
             
@@ -37,7 +37,6 @@ def _sync_process_link(url: str, target_domain: str):
                 print(f"➡️ Attempt {attempt + 1}/{max_retries} to reach {target_domain}")
                 sb.uc_open_with_reconnect(url, reconnect_time=2)
                 
-                # Instantly check for elements without waiting for page load
                 try:
                     manual_xpath = '//div[contains(text(), "Manual System")]'
                     sb.wait_for_element_visible(manual_xpath, timeout=3)
@@ -52,7 +51,7 @@ def _sync_process_link(url: str, target_domain: str):
                 except Exception:
                     pass
                 
-                # ⚡ FAST POLLING: Check all open tabs every 0.5 seconds for exeygo
+                # ⚡ FAST POLLING: Check all open tabs every 0.5 seconds for target domain
                 print("⏳ Scanning tabs for redirect...")
                 for _ in range(20): # Up to 10 seconds total
                     for handle in sb.driver.window_handles:
@@ -71,7 +70,6 @@ def _sync_process_link(url: str, target_domain: str):
                 if main_tab:
                     print(f"✅ Landed on {target_domain}!")
                     success = True
-                    # Close the original Toonworld tab instantly
                     close_ads(main_tab)
                     break
                     
@@ -83,22 +81,22 @@ def _sync_process_link(url: str, target_domain: str):
             # ==========================================
             print("⏳ Waiting for 'Continue' button to become enabled...")
             continue_selector = 'button[data-ref="continue"]'
-            sb.wait_for_element_visible(continue_selector, timeout=10)
+            sb.wait_for_element_visible(continue_selector, timeout=15)
             sb.wait_for_attribute_not_present(continue_selector, 'disabled', timeout=15)
             
-            for click_attempt in range(5):
+            for click_attempt in range(2):
                 try:
                     sb.click(continue_selector)
                 except Exception:
                     sb.js_click(continue_selector)
                     
-                sb.sleep(0.5) # Give the browser a microsecond to react
+                sb.sleep(0.5) 
                 close_ads(main_tab)
                 
                 current_url = sb.get_current_url()
                 if domain_prefix not in current_url:
                     sb.go_back()
-                    sb.wait_for_attribute_not_present(continue_selector, 'disabled', timeout=10)
+                    sb.wait_for_attribute_not_present(continue_selector, 'disabled', timeout=3)
                 else:
                     if not sb.is_element_visible(continue_selector):
                         print("✅ Successfully submitted first form!")
@@ -110,12 +108,11 @@ def _sync_process_link(url: str, target_domain: str):
             print("⏳ Scanning for Cloudflare Turnstile...")
             cf_input = 'input[name="cf-turnstile-response"]'
             
-            sb.sleep(1) # Short wait for CF iframe to attach to DOM
+            sb.sleep(1) 
             
             if sb.is_element_present(cf_input):
                 print("🛡️ Cloudflare Turnstile DETECTED!")
                 
-                # Check if already solved
                 token_val = sb.get_attribute(cf_input, "value")
                 if token_val and len(token_val) > 10:
                     print("✅ Cloudflare Auto-Solved!")
@@ -128,7 +125,6 @@ def _sync_process_link(url: str, target_domain: str):
                     except Exception as e:
                         return False, f"❌ CF Verification Failed: {str(e)}"
                 
-                # Post-CF Submit Button
                 post_cf_btn = 'button#invisibleCaptchaShortlink, button[data-ref="captcha"]'
                 try:
                     sb.wait_for_element_visible(post_cf_btn, timeout=3)
@@ -145,7 +141,7 @@ def _sync_process_link(url: str, target_domain: str):
                 except Exception:
                     pass
 
-           # ==========================================
+            # ==========================================
             # STEP 4: FAST POLLING For "Get Link" 
             # ==========================================
             print("⏳ Polling for 'Get Link' button visibility...")
@@ -153,7 +149,7 @@ def _sync_process_link(url: str, target_domain: str):
             get_link_selector = None
             
             # ⚡ Check manually every 0.5s instead of relying on blocking Selenium waits
-            for _ in range(40): # Max 20 seconds
+            for _ in range(14): # Max 20 seconds
                 if sb.is_element_visible('a:contains("Get Link")'):
                     get_link_selector = 'a:contains("Get Link")'
                     break
@@ -167,7 +163,7 @@ def _sync_process_link(url: str, target_domain: str):
                     get_link_selector = '//button[contains(text(), "Get Link")]'
                     break
                 
-                sb.sleep(0.5)
+                sb.sleep(0.2)
             
             if not get_link_selector:
                 return False, "❌ Timed out waiting for 'Get Link' button."
