@@ -129,8 +129,7 @@ async def process_episodes(client: Client, message: Message):
     user_id = message.from_user.id
     state = USER_STATE.get(user_id)
     
-    if not state or state.get("step") != "AWAITING_EPISODES":
-        return 
+    if not state or state.get("step") != "AWAITING_EPISODES": return 
         
     input_text = message.text.strip()
     ep_indices = set()
@@ -147,42 +146,69 @@ async def process_episodes(client: Client, message: Message):
         return
 
     episodes = state["episodes"]
-    valid_indices = sorted([i for i in ep_indices if 1 <= i <= len(episodes)])
+    # Filter only episodes that actually exist in the dictionary
+    valid_eps = sorted([i for i in ep_indices if i in episodes])
     
-    if not valid_indices:
-        await message.reply_text("❌ No valid episodes selected.")
+    if not valid_eps:
+        await message.reply_text("❌ No valid episodes found matching those numbers.")
         return
         
-    await message.reply_text(f"🚀 Scraping links for {len(valid_indices)} episodes...")
+    USER_STATE.pop(user_id, None)
+    await message.reply_text(f"🚀 Queuing {len(valid_eps)} episodes. (Max 3 concurrently)...")
     
     anime_name = state["anime_name"]
     season = state["season"]
     
-    for idx in valid_indices:
-        ep_data = episodes[idx - 1]
-        status = await message.reply_text(f"🔄 Extracting shortener links for **Episode {idx}**...")
-        
-        # 1. Scrape the redirect links from WordPress
-        links = await get_direct_links(ep_data["url"])
-        
-        if not links:
-            await status.edit_text(f"❌ Failed to find expected qualities for Episode {idx}.")
-            continue
+    # Restrict to 3 concurrent episodes
+    semaphore = asyncio.Semaphore(3)
+
+    async def process_single_episode(ep_num):
+        async with semaphore:
+            ep_data = episodes[ep_num]
             
-        # 2. Fire the heavy bypassing task to GitHub Actions!
-        await status.edit_text(f"☁️ Links extracted for Episode {idx}!\nSending to **GitHub Actions Cloud** for Cloudflare Bypass...")
-        
-        success = await trigger_bypass_action(
-            chat_id=user_id,
-            anime_name=anime_name,
-            season=season,
-            episode=idx,
-            links=links
-        )
-        
-        if success:
-            await status.edit_text(f"✅ **Episode {idx} processing in Cloud.**\n\nGitHub will send you the final links automatically once bypassed (Usually takes 30-60 seconds)!")
-        else:
-            await status.edit_text(f"❌ Failed to trigger GitHub Actions for Episode {idx}. Check Koyeb logs.")
-        
-    USER_STATE.pop(user_id, None)
+            # 1. Scrape redirect links
+            links = await get_direct_links(ep_data["url"])
+            if not links:
+                await client.send_message(user_id, f"❌ Failed to extract links for Episode {ep_num}.")
+                return
+
+            tracker_messages = []
+            
+            # 2. Trigger 1 Github Action per quality
+            for link in links:
+                quality = link['quality']
+                redirect_url = link['url']
+                
+                # Create a tracking message on Telegram
+                msg = await client.send_message(
+                    user_id, 
+                    f"🎬 **{anime_name} - S{season} E{ep_num:02d}**\n📺 **{quality}**\n⏳ *Booting GitHub Cloud Server...*"
+                )
+                tracker_messages.append(msg)
+                
+                # Trigger Action
+                await trigger_bypass_action(user_id, msg.id, redirect_url, quality)
+
+            # 3. Synchronize using Telegram Message Polling
+            # Koyeb waits here until Github Action finishes editing the message
+            while True:
+                await asyncio.sleep(8) # Poll every 8 seconds
+                
+                # Fetch the latest state of these messages
+                updated_msgs = await client.get_messages(user_id, message_ids=[m.id for m in tracker_messages])
+                
+                # Check if all messages have been marked as Done (✅) or Failed (❌)
+                all_done = True
+                for um in updated_msgs:
+                    if "✅" not in um.text and "❌" not in um.text:
+                        all_done = False
+                        break
+                        
+                if all_done:
+                    break
+
+    # Run all episodes through the Semaphore queue
+    tasks = [process_single_episode(ep) for ep in valid_eps]
+    await asyncio.gather(*tasks)
+    
+    await message.reply_text("🎉 **All requested episodes have been fully processed!**")

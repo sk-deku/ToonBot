@@ -4,22 +4,14 @@ on:
   workflow_dispatch:
     inputs:
       chat_id:
-        description: 'Telegram Chat ID'
         required: true
-      anime_name:
-        description: 'Anime Name'
+      message_id:
         required: true
-      season:
-        description: 'Season'
+      redirect_url:
         required: true
-      episode:
-        description: 'Episode Number'
-        required: true
-      links_json:
-        description: 'JSON list of links to bypass'
+      quality:
         required: true
       bot_token:
-        description: 'Telegram Bot Token'
         required: true
 
 jobs:
@@ -46,9 +38,8 @@ jobs:
       - name: Run Bypasser Script
         env:
           CHAT_ID: ${{ github.event.inputs.chat_id }}
-          ANIME_NAME: ${{ github.event.inputs.anime_name }}
-          SEASON: ${{ github.event.inputs.season }}
-          EPISODE: ${{ github.event.inputs.episode }}
-          LINKS_JSON: ${{ github.event.inputs.links_json }}
+          MESSAGE_ID: ${{ github.event.inputs.message_id }}
+          REDIRECT_URL: ${{ github.event.inputs.redirect_url }}
+          QUALITY: ${{ github.event.inputs.quality }}
           BOT_TOKEN: ${{ github.event.inputs.bot_token }}
         run: python action_bypasser.py

@@ -1,32 +1,36 @@
 import os
-import json
 import requests
 from seleniumbase import SB
 from pyvirtualdisplay import Display
 
-# Load inputs passed from Koyeb via GitHub API
 CHAT_ID = os.environ.get("CHAT_ID")
-ANIME_NAME = os.environ.get("ANIME_NAME")
-SEASON = os.environ.get("SEASON")
-EPISODE = os.environ.get("EPISODE")
-LINKS_JSON = os.environ.get("LINKS_JSON")
+MESSAGE_ID = os.environ.get("MESSAGE_ID")
+REDIRECT_URL = os.environ.get("REDIRECT_URL")
+QUALITY = os.environ.get("QUALITY")
 BOT_TOKEN = os.environ.get("BOT_TOKEN")
 
-def send_telegram_message(text):
-    url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage"
-    payload = {"chat_id": CHAT_ID, "text": text, "disable_web_page_preview": True}
+def update_status(text):
+    """Live updates the Telegram message."""
+    url = f"https://api.telegram.org/bot{BOT_TOKEN}/editMessageText"
+    payload = {
+        "chat_id": CHAT_ID, 
+        "message_id": MESSAGE_ID, 
+        "text": text, 
+        "disable_web_page_preview": True
+    }
     requests.post(url, json=payload)
 
 def bypass_link(url: str, target_domain: str):
-    """The exact fast-polling SB logic that works perfectly."""
     with Display(visible=0, size=(1280, 720)):
         
-        # Added GitHub/Docker memory flags: no_sandbox, disable_dev_shm_usage
-        with SB(uc=True, headless=False, page_load_strategy="none", no_sandbox=True, disable_dev_shm_usage=True) as sb:
+        # FIXED: no_sandbox is applied by default in linux. Use chromium_arg for extra flags
+        with SB(uc=True, headless=False, page_load_strategy="none", chromium_arg="--disable-dev-shm-usage") as sb:
             max_retries = 8
             success = False
             domain_prefix = target_domain.split('.')[0]
             main_tab = None 
+            
+            update_status(f"📺 **{QUALITY}**\n🔄 Step 1: Navigating to Redirector...")
             
             def close_ads(keep_handle):
                 handles = sb.driver.window_handles
@@ -37,7 +41,7 @@ def bypass_link(url: str, target_domain: str):
                             sb.driver.close()
                     sb.driver.switch_to.window(keep_handle)
 
-            # STEP 1: Redirect
+            # STEP 1
             for attempt in range(max_retries):
                 sb.uc_open_with_reconnect(url, reconnect_time=2)
                 try:
@@ -70,7 +74,8 @@ def bypass_link(url: str, target_domain: str):
                     
             if not success: return False, "Failed to reach target."
 
-            # STEP 2: Continue
+            # STEP 2
+            update_status(f"📺 **{QUALITY}**\n⏳ Step 2: Waiting for Continue Button...")
             continue_selector = 'button[data-ref="continue"]'
             sb.wait_for_element_visible(continue_selector, timeout=10)
             sb.wait_for_attribute_not_present(continue_selector, 'disabled', timeout=15)
@@ -88,7 +93,8 @@ def bypass_link(url: str, target_domain: str):
                 else:
                     if not sb.is_element_visible(continue_selector): break
 
-            # STEP 3: Cloudflare
+            # STEP 3
+            update_status(f"📺 **{QUALITY}**\n🛡️ Step 3: Solving Cloudflare Turnstile...")
             cf_input = 'input[name="cf-turnstile-response"]'
             sb.sleep(1) 
             if sb.is_element_present(cf_input):
@@ -110,7 +116,8 @@ def bypass_link(url: str, target_domain: str):
                         if not sb.is_element_visible(post_cf_btn): break
                 except: pass
 
-            # STEP 4: Get Link
+            # STEP 4
+            update_status(f"📺 **{QUALITY}**\n⏳ Step 4: Waiting 7 seconds for 'Get Link'...")
             get_link_selector = None
             for _ in range(40):
                 if sb.is_element_visible('a:contains("Get Link")'): get_link_selector = 'a:contains("Get Link")'; break
@@ -142,25 +149,9 @@ def bypass_link(url: str, target_domain: str):
             return True, final_url
 
 if __name__ == "__main__":
-    links = json.loads(LINKS_JSON)
+    success, result_url = bypass_link(REDIRECT_URL, "exeygo.com")
     
-    # Initialize the final message string
-    ep_number = int(EPISODE)
-    final_msg = f"🎬 **Anime:** {ANIME_NAME}\n**Season:** {SEASON}\n**Episode:** {ep_number:02d}\n\n"
-    
-    for link in links:
-        quality = link['quality']
-        redirect_url = link['url']
-        
-        # Run Bypasser
-        success, result_url = bypass_link(redirect_url, "exeygo.com")
-        
-        final_msg += f"📺 **{quality}**\n"
-        
-        if success:
-            final_msg += f"📥 **Download:** `{result_url}`\n\n"
-        else:
-            final_msg += f"❌ **Failed:** {result_url}\n\n"
-            
-    # Send the final composed message to Telegram via API
-    send_telegram_message(final_msg)
+    if success:
+        update_status(f"✅ **{QUALITY}**\n🔗 **Target:** `{REDIRECT_URL}`\n📥 **Final Link:** `{result_url}`")
+    else:
+        update_status(f"❌ **{QUALITY}**\n🔗 **Target:** `{REDIRECT_URL}`\n**Error:** {result_url}")
