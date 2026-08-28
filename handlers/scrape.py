@@ -107,8 +107,10 @@ async def confirm_handler(client: Client, query: CallbackQuery):
     
     # Format episodes text
     ep_text = "**Available Episodes:**\n\n"
-    for i, ep in enumerate(episodes, 1):
-        ep_text += f"{i}. {ep['title']}\n"
+    
+    # Sorts the dictionary by episode number so they display in order
+    for ep_num, ep_data in sorted(episodes.items()):
+        ep_text += f"**Ep {ep_num}:** {ep_data['title']}\n"
         
     ep_text += "\n✍️ **Send the episode numbers you want to process.**\n*(Example: `1,2,3` or `1-4`)*"
     
