@@ -21,7 +21,6 @@ def update_status(text):
 
 def bypass_link(url: str, target_domain: str):
     
-    # ADDED: Stronger Stealth Args for GitHub IP Evasion
     custom_args = (
         "--disable-dev-shm-usage "
         "--disable-blink-features=AutomationControlled "
@@ -31,8 +30,6 @@ def bypass_link(url: str, target_domain: str):
 
     with SB(uc=True, headless=False, page_load_strategy="normal", chromium_arg=custom_args) as sb:
         sb.maximize_window()
-        
-        # Inject realistic human timezone and language (GitHub uses UTC/Server defaults usually)
         sb.execute_cdp_cmd("Emulation.setTimezoneOverride", {"timezoneId": "America/New_York"})
         
         max_retries = 8
@@ -43,6 +40,7 @@ def bypass_link(url: str, target_domain: str):
         update_status(f"📺 **{QUALITY}**\n🔄 Step 1: Navigating to Redirector...")
         
         def close_ads(keep_handle):
+            """Instantly destroys ad tabs."""
             handles = sb.driver.window_handles
             if len(handles) > 1:
                 for h in handles:
@@ -51,7 +49,9 @@ def bypass_link(url: str, target_domain: str):
                         sb.driver.close()
                 sb.driver.switch_to.window(keep_handle)
 
-        # STEP 1
+        # ==========================================
+        # STEP 1: INITIAL REDIRECT
+        # ==========================================
         for attempt in range(max_retries):
             sb.uc_open_with_reconnect(url, reconnect_time=3)
             sb.sleep(2) 
@@ -91,7 +91,9 @@ def bypass_link(url: str, target_domain: str):
             sb.save_screenshot("screenshots/error_step1.png")
             return False, "Failed to reach target."
 
-        # STEP 2
+        # ==========================================
+        # STEP 2: CONTINUE BUTTON
+        # ==========================================
         update_status(f"📺 **{QUALITY}**\n⏳ Step 2: Waiting for Continue Button...")
         continue_selector = 'button[data-ref="continue"]'
         sb.wait_for_element_visible(continue_selector, timeout=10)
@@ -110,44 +112,72 @@ def bypass_link(url: str, target_domain: str):
             else:
                 if not sb.is_element_visible(continue_selector): break
 
-        # STEP 3
+        # ==========================================
+        # STEP 3: CLOUDFLARE SHIELD DESTRUCTION
+        # ==========================================
         update_status(f"📺 **{QUALITY}**\n🛡️ Step 3: Solving Cloudflare Turnstile...")
         cf_input = 'input[name="cf-turnstile-response"]'
         
         sb.sleep(4) 
         
         if sb.is_element_present(cf_input):
-            # Take a screenshot right before attempting to click CF
             sb.save_screenshot("screenshots/1_before_cf_click.png")
             
             token_val = sb.get_attribute(cf_input, "value")
             if not (token_val and len(token_val) > 10):
-                try:
-                    # Execute the click
-                    sb.uc_gui_click_captcha()
+                
+                cf_solved = False
+                
+                # 🛑 NEW: Ad-Clearing CF Loop (Tries up to 6 times to pierce the ad shield)
+                for cf_attempt in range(6):
+                    update_status(f"📺 **{QUALITY}**\n🛡️ Step 3: Clicking CF (Attempt {cf_attempt+1}/6)...")
+                    pages_before = len(sb.driver.window_handles)
                     
-                    # Take a screenshot immediately after clicking
-                    sb.save_screenshot("screenshots/2_after_cf_click.png")
+                    try:
+                        sb.uc_gui_click_captcha()
+                    except Exception:
+                        pass
+                        
+                    sb.sleep(2) # Give ad time to spawn or CF time to react
                     
-                    # Wait for token
-                    sb.wait_for_element_present(f'{cf_input}[value]', timeout=30)
-                except Exception as e: 
-                    # Take a final screenshot of the failed state
+                    # CHECK 1: Did an Ad pop up?
+                    if len(sb.driver.window_handles) > pages_before:
+                        print("🚫 Ad shield intercepted Cloudflare click! Closing ad...")
+                        close_ads(main_tab)
+                        sb.sleep(1)
+                        continue # Loop restarts and strikes again!
+                    
+                    # CHECK 2: No Ad spawned. Did we get the Token?
+                    sb.save_screenshot(f"screenshots/2_after_cf_click_{cf_attempt}.png")
+                    for _ in range(12): # Wait up to 12s for CF to verify the click
+                        token_val = sb.get_attribute(cf_input, "value")
+                        if token_val and len(token_val) > 10:
+                            cf_solved = True
+                            break
+                        sb.sleep(1)
+                        
+                    if cf_solved:
+                        break # CF is passed! Break the loop.
+                        
+                if not cf_solved:
                     sb.save_screenshot("screenshots/3_cf_timeout_error.png")
-                    return False, str(e)
+                    return False, "Cloudflare Token was not generated. Blocked by ads or IP."
             
+            # Post CF Submit Button
             post_cf_btn = 'button#invisibleCaptchaShortlink, button[data-ref="captcha"], button:contains("I am not a robot")'
             try:
                 sb.wait_for_element_visible(post_cf_btn, timeout=4)
                 for _ in range(5):
                     try: sb.click(post_cf_btn)
-                    except: sb.js_click(post_cf_btn)
+                    except: sb.js_click(post_cf_btn) # js_click pieces ad shields instantly!
                     sb.sleep(2)
                     close_ads(main_tab)
                     if not sb.is_element_visible(post_cf_btn): break
             except: pass
 
-        # STEP 4
+        # ==========================================
+        # STEP 4: GET LINK
+        # ==========================================
         update_status(f"📺 **{QUALITY}**\n⏳ Step 4: Waiting 7 seconds for 'Get Link'...")
         get_link_selector = None
         for _ in range(30): 
