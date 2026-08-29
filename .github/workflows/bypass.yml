@@ -12,23 +12,14 @@ on:
         required: true
 
 jobs:
-  # JOB 1: Parses the JSON from Koyeb into a Matrix structure
-  prepare:
-    runs-on: ubuntu-latest
-    outputs:
-      matrix: ${{ steps.set-matrix.outputs.matrix }}
-    steps:
-      - id: set-matrix
-        run: echo "matrix=${{ github.event.inputs.payload_json }}" >> $GITHUB_OUTPUT
-
-  # JOB 2: Runs in PARALLEL based on the Matrix (Up to 3 simultaneous servers!)
   bypass:
-    needs: prepare
     runs-on: ubuntu-latest
     strategy:
-      fail-fast: false # If 1080p fails, don't cancel 720p!
+      fail-fast: false 
+      # 🛑 FIX: Directly parsing the JSON input. No Bash escaping issues!
       matrix:
-        link: ${{ fromJson(needs.prepare.outputs.matrix) }}
+        link: ${{ fromJson(github.event.inputs.payload_json) }}
+    
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
@@ -41,8 +32,13 @@ jobs:
       - name: Install System Dependencies & Cloudflare WARP
         run: |
           sudo apt-get update
-          sudo apt-get install -y xvfb fluxbox python3-tk python3-dev x11-utils scrot curl gnupg cloudflare-warp
+          sudo apt-get install -y xvfb fluxbox python3-tk python3-dev x11-utils scrot curl gnupg
           
+          curl -fsSL https://pkg.cloudflareclient.com/pubkey.gpg | sudo gpg --yes --dearmor --output /usr/share/keyrings/cloudflare-warp-archive-keyring.gpg
+          echo "deb [signed-by=/usr/share/keyrings/cloudflare-warp-archive-keyring.gpg] https://pkg.cloudflareclient.com/ $(lsb_release -cs) main" | sudo tee /etc/apt/sources.list.d/cloudflare-client.list
+          sudo apt-get update
+          sudo apt-get install -y cloudflare-warp
+
       - name: Setup WARP Proxy
         run: |
           warp-cli --accept-tos registration new
