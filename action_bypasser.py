@@ -31,6 +31,11 @@ def bypass_link(url: str, target_domain: str):
         chromium_arg="--disable-dev-shm-usage --no-sandbox"
     ) as sb:
         sb.maximize_window()
+
+        max_retries = 8
+        success = False
+        domain_prefix = target_domain.split('.')[0]
+        main_tab = None 
         
         update_status(f"📺 **{QUALITY}**\n🔄 Step 1: Navigating to Redirector...")
         
