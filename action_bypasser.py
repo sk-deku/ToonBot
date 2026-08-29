@@ -88,32 +88,35 @@ def run_worker():
         # ==========================================
         # STEP 2: CONTINUE BUTTON
         # ==========================================
-        logger.info("Step 2: Clicking Continue...")
         update_status(MESSAGE_ID, f"📺 **{QUALITY}**\n⏳ Step 2: Clicking Continue...")
         continue_selector = 'button[data-ref="continue"]'
         
-        # Waits instantly for it to become enabled
         try:
             sb.wait_for_element_visible(continue_selector, timeout=10)
             sb.wait_for_attribute_not_present(continue_selector, 'disabled', timeout=15)
-        except Exception as e:
-            sb.save_screenshot("screenshots/error_step2_timeout.png")
-            return False, "Continue button did not enable."
+        except Exception:
+            sb.save_screenshot(f"screenshots/{safe_quality}_error_step2.png")
+            update_status(MESSAGE_ID, f"❌ **{QUALITY}**\n**Error:** Continue button timeout.")
+            return
+            
+        step1_url = sb.get_current_url() # 🛑 FIX: Save the exact URL
         
         for _ in range(5):
             try: sb.click(continue_selector)
             except: sb.js_click(continue_selector)
             
-            sb.sleep(1) # Give ad time to spawn
+            sb.sleep(1.5) 
             close_ads(main_tab)
             
             if domain_prefix not in sb.get_current_url():
-                sb.go_back()
-                sb.wait_for_attribute_not_present(continue_selector, 'disabled', timeout=10)
+                # 🛑 FIX: Hard reload the URL instead of hitting the "Back" button!
+                sb.open(step1_url)
+                try:
+                    sb.wait_for_element_visible(continue_selector, timeout=10)
+                    sb.wait_for_attribute_not_present(continue_selector, 'disabled', timeout=10)
+                except: break # Failsafe
             else:
-                if not sb.is_element_visible(continue_selector): 
-                    logger.info("Form 1 Submitted!")
-                    break
+                if not sb.is_element_visible(continue_selector): break
 
         # ==========================================
         # STEP 3: CLOUDFLARE SHIELD
