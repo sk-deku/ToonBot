@@ -5,18 +5,30 @@ on:
     inputs:
       chat_id:
         required: true
-      message_id:
-        required: true
-      redirect_url:
-        required: true
-      quality:
-        required: true
       bot_token:
+        required: true
+      payload_json:
+        description: 'JSON array of links and message IDs'
         required: true
 
 jobs:
-  bypass:
+  # JOB 1: Parses the JSON from Koyeb into a Matrix structure
+  prepare:
     runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.set-matrix.outputs.matrix }}
+    steps:
+      - id: set-matrix
+        run: echo "matrix=${{ github.event.inputs.payload_json }}" >> $GITHUB_OUTPUT
+
+  # JOB 2: Runs in PARALLEL based on the Matrix (Up to 3 simultaneous servers!)
+  bypass:
+    needs: prepare
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false # If 1080p fails, don't cancel 720p!
+      matrix:
+        link: ${{ fromJson(needs.prepare.outputs.matrix) }}
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
@@ -29,22 +41,15 @@ jobs:
       - name: Install System Dependencies & Cloudflare WARP
         run: |
           sudo apt-get update
-          sudo apt-get install -y xvfb fluxbox python3-tk python3-dev x11-utils scrot curl gnupg
+          sudo apt-get install -y xvfb fluxbox python3-tk python3-dev x11-utils scrot curl gnupg cloudflare-warp
           
-          # Install Cloudflare WARP to mask GitHub's IP
-          curl -fsSL https://pkg.cloudflareclient.com/pubkey.gpg | sudo gpg --yes --dearmor --output /usr/share/keyrings/cloudflare-warp-archive-keyring.gpg
-          echo "deb [signed-by=/usr/share/keyrings/cloudflare-warp-archive-keyring.gpg] https://pkg.cloudflareclient.com/ $(lsb_release -cs) main" | sudo tee /etc/apt/sources.list.d/cloudflare-client.list
-          sudo apt-get update
-          sudo apt-get install -y cloudflare-warp
-
       - name: Setup WARP Proxy
         run: |
-          # Register and start WARP in local proxy mode
           warp-cli --accept-tos registration new
           warp-cli --accept-tos mode proxy
           warp-cli --accept-tos proxy port 40000
           warp-cli --accept-tos connect
-          sleep 5 # Give it a few seconds to establish connection
+          sleep 4
           warp-cli --accept-tos status
 
       - name: Install Python Dependencies
@@ -54,10 +59,10 @@ jobs:
       - name: Run Bypasser Script
         env:
           CHAT_ID: ${{ github.event.inputs.chat_id }}
-          MESSAGE_ID: ${{ github.event.inputs.message_id }}
-          REDIRECT_URL: ${{ github.event.inputs.redirect_url }}
-          QUALITY: ${{ github.event.inputs.quality }}
           BOT_TOKEN: ${{ github.event.inputs.bot_token }}
+          QUALITY: ${{ matrix.link.quality }}
+          REDIRECT_URL: ${{ matrix.link.url }}
+          MESSAGE_ID: ${{ matrix.link.msg_id }}
         run: |
           Xvfb :99 -screen 0 1920x1080x24 &
           export DISPLAY=:99
@@ -67,9 +72,9 @@ jobs:
           mkdir -p screenshots
           python action_bypasser.py
 
-      - name: Upload Screenshots
+      - name: Upload Screenshots (Per Quality)
         uses: actions/upload-artifact@v4 
         if: always() 
         with:
-          name: Bypass-Screenshots
+          name: Bypass-Screenshots-${{ matrix.link.quality }}
           path: screenshots/

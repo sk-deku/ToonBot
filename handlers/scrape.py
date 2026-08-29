@@ -168,41 +168,43 @@ async def process_episodes(client: Client, message: Message):
         async with semaphore:
             ep_data = episodes[ep_num]
             
-            # 1. Scrape redirect links
             links = await get_direct_links(ep_data["url"])
             if not links:
                 await client.send_message(user_id, f"❌ Failed to extract links for Episode {ep_num}.")
                 return
 
             tracker_messages = []
+            job_payload = []
             
-            # 2. Trigger 1 Github Action per quality
+            # 1. Create tracking messages and build the Matrix Payload
             for link in links:
-                quality = link['quality']
-                redirect_url = link['url']
-                
-                # Create a tracking message on Telegram
                 msg = await client.send_message(
                     user_id, 
-                    f"🎬 **{anime_name} - S{season} E{ep_num:02d}**\n📺 **{quality}**\n⏳ *Booting GitHub Cloud Server...*"
+                    f"🎬 **{anime_name} - S{season} E{ep_num:02d}**\n📺 **{link['quality']}**\n⏳ *Booting GitHub Matrix Node...*"
                 )
                 tracker_messages.append(msg)
                 
-                # Trigger Action
-                await trigger_bypass_action(user_id, msg.id, redirect_url, quality)
+                job_payload.append({
+                    "quality": link['quality'],
+                    "url": link['url'],
+                    "msg_id": msg.id
+                })
+
+            # 2. Trigger a single GitHub Action with the Matrix array
+            success = await trigger_bypass_action(user_id, json.dumps(job_payload))
+            if not success:
+                for m in tracker_messages:
+                    await m.edit_text("❌ Failed to trigger GitHub Action.")
+                return
 
             # 3. Synchronize using Telegram Message Polling
-            # Koyeb waits here until Github Action finishes editing the message
             while True:
-                await asyncio.sleep(8) # Poll every 8 seconds
-                
-                # Fetch the latest state of these messages
+                await asyncio.sleep(8) 
                 updated_msgs = await client.get_messages(user_id, message_ids=[m.id for m in tracker_messages])
                 
-                # Check if all messages have been marked as Done (✅) or Failed (❌)
                 all_done = True
                 for um in updated_msgs:
-                    if "✅" not in um.text and "❌" not in um.text:
+                    if um.text and "✅" not in um.text and "❌" not in um.text:
                         all_done = False
                         break
                         
