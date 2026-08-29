@@ -89,7 +89,7 @@ def run_worker():
         # STEP 2: CONTINUE BUTTON
         # ==========================================
         logger.info("Step 2: Clicking Continue...")
-        update_status(f"📺 **{QUALITY}**\n⏳ Step 2: Clicking Continue...")
+        update_status(MESSAGE_ID, f"📺 **{QUALITY}**\n⏳ Step 2: Clicking Continue...")
         continue_selector = 'button[data-ref="continue"]'
         
         # Waits instantly for it to become enabled
