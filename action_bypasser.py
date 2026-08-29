@@ -91,15 +91,49 @@ def run_worker():
         update_status(MESSAGE_ID, f"📺 **{QUALITY}**\n⏳ Step 2: Clicking Continue...")
         continue_selector = 'button[data-ref="continue"]'
         
-        try:
-            sb.wait_for_element_visible(continue_selector, timeout=10)
-            sb.wait_for_attribute_not_present(continue_selector, 'disabled', timeout=15)
-        except Exception:
-            sb.save_screenshot(f"screenshots/{safe_quality}_error_step2.png")
-            update_status(MESSAGE_ID, f"❌ **{QUALITY}**\n**Error:** Continue button timeout.")
-            return
+        logger.info("Step 2: Waiting for Continue button to appear...")
+        
+        # 1. Fast polling for visibility (Max 10 seconds)
+        btn_visible = False
+        for _ in range(20):
+            try:
+                if sb.is_element_visible(continue_selector):
+                    btn_visible = True
+                    break
+            except: pass
+            sb.sleep(0.5)
             
-        step1_url = sb.get_current_url() # 🛑 FIX: Save the exact URL
+        if not btn_visible:
+            sb.save_screenshot(f"screenshots/{safe_quality}_error_step2_visible.png")
+            update_status(MESSAGE_ID, f"❌ **{QUALITY}**\n**Error:** Continue button never appeared.")
+            return
+
+        # 2. Fast polling for 'disabled' attribute to vanish (Max 15 seconds)
+        logger.info("Step 2: Waiting for Continue button to be enabled...")
+        btn_enabled = False
+        for _ in range(30):
+            try:
+                # Direct JavaScript check is 100x faster and never hangs
+                is_disabled = sb.execute_script(f'return document.querySelector(`{continue_selector}`).disabled')
+                if not is_disabled:
+                    btn_enabled = True
+                    break
+            except: pass
+            sb.sleep(0.5)
+            
+        if not btn_enabled:
+            logger.info("Step 2: Website JS failed to enable button. Forcing enable via JavaScript!")
+            # 🛑 CRITICAL HACK: Force the button open if Exeygo's timer breaks
+            try:
+                sb.execute_script(f'document.querySelector(`{continue_selector}`).removeAttribute("disabled")')
+            except Exception as e:
+                sb.save_screenshot(f"screenshots/{safe_quality}_error_step2_enable.png")
+                update_status(MESSAGE_ID, f"❌ **{QUALITY}**\n**Error:** Failed to force-enable button: {str(e)}")
+                return
+
+        # 3. Click Loop
+        logger.info("Step 2: Commencing click loop...")
+        step1_url = sb.get_current_url()
         
         for _ in range(5):
             try: sb.click(continue_selector)
@@ -108,15 +142,27 @@ def run_worker():
             sb.sleep(1.5) 
             close_ads(main_tab)
             
-            if domain_prefix not in sb.get_current_url():
-                # 🛑 FIX: Hard reload the URL instead of hitting the "Back" button!
+            current_url = sb.get_current_url()
+            if domain_prefix not in current_url:
+                logger.info("Step 2: Ad redirected main tab. Hard reloading original URL...")
                 sb.open(step1_url)
-                try:
-                    sb.wait_for_element_visible(continue_selector, timeout=10)
-                    sb.wait_for_attribute_not_present(continue_selector, 'disabled', timeout=10)
-                except: break # Failsafe
+                
+                # Instantly force the button open again on reload
+                for _ in range(10):
+                    try:
+                        if sb.is_element_visible(continue_selector):
+                            sb.execute_script(f'document.querySelector(`{continue_selector}`).removeAttribute("disabled")')
+                            break
+                    except: pass
+                    sb.sleep(0.5)
             else:
-                if not sb.is_element_visible(continue_selector): break
+                try:
+                    if not sb.is_element_visible(continue_selector): 
+                        logger.info("Step 2: Successfully submitted!")
+                        break
+                except: 
+                    logger.info("Step 2: Button vanished. Assume success!")
+                    break
 
         # ==========================================
         # STEP 3: CLOUDFLARE SHIELD
