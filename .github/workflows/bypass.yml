@@ -12,14 +12,8 @@ on:
         required: true
 
 jobs:
-  bypass:
+  bypass_all:
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false 
-      # 🛑 FIX: Directly parsing the JSON input. No Bash escaping issues!
-      matrix:
-        link: ${{ fromJson(github.event.inputs.payload_json) }}
-    
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
@@ -32,7 +26,7 @@ jobs:
       - name: Install System Dependencies & Cloudflare WARP
         run: |
           sudo apt-get update
-          sudo apt-get install -y xvfb fluxbox python3-tk python3-dev x11-utils scrot curl gnupg
+          sudo apt-get install -y xvfb fluxbox python3-tk python3-dev x11-utils scrot curl gnupg cloudflare-warp
           
           curl -fsSL https://pkg.cloudflareclient.com/pubkey.gpg | sudo gpg --yes --dearmor --output /usr/share/keyrings/cloudflare-warp-archive-keyring.gpg
           echo "deb [signed-by=/usr/share/keyrings/cloudflare-warp-archive-keyring.gpg] https://pkg.cloudflareclient.com/ $(lsb_release -cs) main" | sudo tee /etc/apt/sources.list.d/cloudflare-client.list
@@ -52,25 +46,19 @@ jobs:
         run: |
           pip install seleniumbase requests
           
-      - name: Run Bypasser Script
+      - name: Run Parallel Bypasser
         env:
           CHAT_ID: ${{ github.event.inputs.chat_id }}
           BOT_TOKEN: ${{ github.event.inputs.bot_token }}
-          QUALITY: ${{ matrix.link.quality }}
-          REDIRECT_URL: ${{ matrix.link.url }}
-          MESSAGE_ID: ${{ matrix.link.msg_id }}
+          PAYLOAD_JSON: ${{ github.event.inputs.payload_json }}
         run: |
-          Xvfb :99 -screen 0 1920x1080x24 &
-          export DISPLAY=:99
-          fluxbox &
-          sleep 2
-          
           mkdir -p screenshots
+          # The Python script will dynamically create screens and handle parallelism
           python action_bypasser.py
 
-      - name: Upload Screenshots (Per Quality)
+      - name: Upload Screenshots
         uses: actions/upload-artifact@v4 
         if: always() 
         with:
-          name: Bypass-Screenshots-${{ matrix.link.quality }}
+          name: Bypass-Screenshots
           path: screenshots/
