@@ -23,24 +23,25 @@ def bypass_link(url: str, target_domain: str):
     
     # We only use the absolute bare minimum Docker flags. 
     # Let SeleniumBase UC handle the stealth naturally!
-    with SB(uc=True, headless=False, page_load_strategy="normal", chromium_arg="--disable-dev-shm-usage --no-sandbox") as sb:
-        sb.maximize_window()
-        
+    with SB(uc=True, headless=False, page_load_strategy="none") as sb:
         max_retries = 8
         success = False
         domain_prefix = target_domain.split('.')[0]
         main_tab = None 
         
+        print(f"\n⚡ [SB-UC] Starting ULTRA-FAST bypass for: {url}")
         update_status(f"📺 **{QUALITY}**\n🔄 Step 1: Navigating to Redirector...")
-        
+
         def close_ads(keep_handle):
-            """Instantly destroys ad tabs."""
+            """Instantly closes all tabs except the designated main tab."""
             handles = sb.driver.window_handles
             if len(handles) > 1:
+                print("🚫 Closing popup ad instantly...")
                 for h in handles:
                     if h != keep_handle:
                         sb.driver.switch_to.window(h)
                         sb.driver.close()
+                # Return focus to the main tab
                 sb.driver.switch_to.window(keep_handle)
 
         # ==========================================
@@ -111,60 +112,45 @@ def bypass_link(url: str, target_domain: str):
         # STEP 3: CLOUDFLARE SHIELD DESTRUCTION
         # ==========================================
         update_status(f"📺 **{QUALITY}**\n🛡️ Step 3: Solving Cloudflare Turnstile...")
+
+        print("⏳ Scanning for Cloudflare Turnstile...")
         cf_input = 'input[name="cf-turnstile-response"]'
         
-        sb.sleep(4) 
+        sb.sleep(3) 
         
         if sb.is_element_present(cf_input):
+            print("🛡️ Cloudflare Turnstile DETECTED!")
             sb.save_screenshot("screenshots/1_before_cf_click.png")
-            
+
             token_val = sb.get_attribute(cf_input, "value")
-            if not (token_val and len(token_val) > 10):
-                cf_solved = False
-                
-                # Try clicking up to 6 times in case ads block the widget
-                for cf_attempt in range(6):
-                    update_status(f"📺 **{QUALITY}**\n🛡️ Step 3: Clicking CF (Attempt {cf_attempt+1}/6)...")
-                    pages_before = len(sb.driver.window_handles)
-                    
-                    try:
-                        # Built-in SB method avoids CDP leaks while clicking
-                        sb.uc_gui_click_captcha()
-                    except: pass
-                        
-                    sb.sleep(2) 
-                    
-                    # Did an Ad pop up?
-                    if len(sb.driver.window_handles) > pages_before:
-                        close_ads(main_tab)
-                        sb.sleep(1)
-                        continue 
-                    
-                    # Check if Token Generated
-                    sb.save_screenshot(f"screenshots/2_after_cf_click_{cf_attempt}.png")
-                    for _ in range(12): 
-                        token_val = sb.get_attribute(cf_input, "value")
-                        if token_val and len(token_val) > 10:
-                            cf_solved = True
-                            break
-                        sb.sleep(1)
-                        
-                    if cf_solved: break
-                        
-                if not cf_solved:
-                    sb.save_screenshot("screenshots/3_cf_timeout_error.png")
-                    return False, "Cloudflare Token was not generated. Blocked by ads or IP."
+            if token_val and len(token_val) > 10:
+                print("✅ Cloudflare Auto-Solved!")
+            else:
+                try:
+                    print("🪄 Clicking CF Widget...")
+                    sb.uc_gui_click_captcha()
+                    sb.wait_for_element_present(f'{cf_input}[value]', timeout=25)
+                    print("✅ Token Generated!")
+                except Exception as e:
+                    return False, f"❌ CF Verification Failed: {str(e)}"
             
-            post_cf_btn = 'button#invisibleCaptchaShortlink, button[data-ref="captcha"], button:contains("I am not a robot")'
+            post_cf_btn = 'button#invisibleCaptchaShortlink, button[data-ref="captcha"]'
             try:
-                sb.wait_for_element_visible(post_cf_btn, timeout=4)
-                for _ in range(5):
-                    try: sb.click(post_cf_btn)
-                    except: sb.js_click(post_cf_btn)
-                    sb.sleep(2)
+                sb.wait_for_element_visible(post_cf_btn, timeout=3)
+                for click_attempt in range(5):
+                    try:
+                        sb.click(post_cf_btn)
+                    except Exception:
+                        sb.js_click(post_cf_btn)
+                        
+                    sb.sleep(0.5)
                     close_ads(main_tab)
-                    if not sb.is_element_visible(post_cf_btn): break
-            except: pass
+                    sb.save_screenshot(f"screenshots/2_after_cf_click_{cf_attempt}.png")
+                    if not sb.is_element_visible(post_cf_btn):
+                        break
+            except Exception:
+                pass
+
 
         # ==========================================
         # STEP 4: GET LINK
