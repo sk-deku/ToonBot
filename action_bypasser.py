@@ -24,9 +24,7 @@ def run_worker():
     REDIRECT_URL = task['url']
     MESSAGE_ID = task['msg_id']
     
-    # Format quality string for screenshot names (e.g., "1080p_x264")
     safe_quality = QUALITY.replace(" ", "_").replace("/", "")
-    
     logger.info(f"Starting Bypass for {QUALITY}: {REDIRECT_URL}")
     
     with SB(
@@ -57,6 +55,7 @@ def run_worker():
         # STEP 1: INITIAL REDIRECT
         # ==========================================
         for attempt in range(max_retries):
+            logger.info(f"Attempt {attempt+1} to load redirector...")
             sb.uc_open_with_reconnect(REDIRECT_URL, reconnect_time=3)
             
             if sb.is_element_visible('//div[contains(text(), "Manual System")]'):
@@ -118,8 +117,12 @@ def run_worker():
         # ==========================================
         update_status(MESSAGE_ID, f"📺 **{QUALITY}**\n🛡️ Step 3: Solving Cloudflare Turnstile...")
         cf_input = 'input[name="cf-turnstile-response"]'
-        sb.wait_for_element_present(cf_input, timeout=10)
         
+        try:
+            sb.wait_for_element_present(cf_input, timeout=10)
+        except:
+            pass # Move on, it might not even exist
+            
         if sb.is_element_present(cf_input):
             token_val = sb.get_attribute(cf_input, "value")
             if not (token_val and len(token_val) > 10):
@@ -198,40 +201,51 @@ def run_worker():
         # SUCCESS!
         update_status(MESSAGE_ID, f"✅ **{QUALITY}**\n🔗 **Target:** `{REDIRECT_URL}`\n📥 **Final Link:** `{final_url}`")
 
+
+def pre_warm_driver():
+    """
+    CRITICAL FIX: Downloads and patches the Chrome driver once.
+    This prevents the 3 parallel workers from fighting over writing the file!
+    """
+    logger.info("Pre-warming SeleniumBase Driver...")
+    try:
+        # Launching SB once will force it to do all the hex-patching instantly
+        with SB(uc=True, headless=True) as sb:
+            pass
+    except Exception as e:
+        logger.info(f"Warming finished: {str(e)}")
+
+
 def orchestrator():
     """Reads JSON payload and spawns multiple isolated Displays and Subprocesses."""
     tasks = json.loads(os.environ["PAYLOAD_JSON"])
     processes = []
     
+    # 🛑 1. Patch the driver before splitting into parallel processes!
+    pre_warm_driver()
+    
     for i, task in enumerate(tasks):
-        display_num = 99 + i # Generates :99, :100, :101
+        display_num = 99 + i 
         
-        # Create an isolated environment for this task
         env = os.environ.copy()
         env["DISPLAY"] = f":{display_num}"
         env["WORKER_PAYLOAD"] = json.dumps(task)
         
         logger.info(f"Starting Xvfb & Fluxbox on DISPLAY=:{display_num} for {task['quality']}")
-        
-        # Start a dedicated virtual monitor
         subprocess.Popen(f"Xvfb :{display_num} -screen 0 1920x1080x24", shell=True)
         time.sleep(1)
         
-        # Start a dedicated Window Manager (Ensures proper mouse focus per monitor)
         subprocess.Popen("fluxbox", shell=True, env=env)
         time.sleep(1)
         
-        # Launch the worker script inside this isolated environment!
         logger.info(f"Spawning SeleniumBase Worker for {task['quality']}...")
         p = subprocess.Popen([sys.executable, __file__, "worker"], env=env)
         processes.append(p)
         
-    # Wait for all 3 processes to finish
     for p in processes:
         p.wait()
 
 if __name__ == "__main__":
-    # If called with "worker" argument, run the bypass logic. Otherwise, run orchestrator.
     if len(sys.argv) > 1 and sys.argv[1] == "worker":
         run_worker()
     else:
