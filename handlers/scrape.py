@@ -5,6 +5,7 @@ from utils.scraper import search_toonworld, get_episodes, get_direct_links
 from utils.state import SEARCH_CACHE, QUERY_CACHE, USER_STATE
 from keyboards import search_results_keyboard, confirm_anime_keyboard
 from utils.bypasser import process_toonworld_link
+from utils.database import get_episode, save_episode
 from utils.github import trigger_bypass_action
 
 # ---------------------------------------------
@@ -148,11 +149,10 @@ async def process_episodes(client: Client, message: Message):
         return
 
     episodes = state["episodes"]
-    # Filter only episodes that actually exist in the dictionary
     valid_eps = sorted([i for i in ep_indices if i in episodes])
     
     if not valid_eps:
-        await message.reply_text("❌ No valid episodes found matching those numbers.")
+        await message.reply_text("❌ No valid episodes found.")
         return
         
     USER_STATE.pop(user_id, None)
@@ -160,14 +160,24 @@ async def process_episodes(client: Client, message: Message):
     
     anime_name = state["anime_name"]
     season = state["season"]
-    
-    # Restrict to 3 concurrent episodes
     semaphore = asyncio.Semaphore(3)
 
     async def process_single_episode(ep_num):
         async with semaphore:
+            # 🛑 1. Check MongoDB First!
+            cached_data = await get_episode(anime_name, season, ep_num)
+            if cached_data and cached_data.get("qualities"):
+                text = f"⚡ **INSTANT CACHE FETCH**\n🎬 **{anime_name} - S{season} E{ep_num:02d}**\n\n"
+                for q, data in cached_data["qualities"].items():
+                    text += f"📺 **{q}**\n📥 [Download Link]({data['final_url']})\n\n"
+                if cached_data.get("channel_msg_link"):
+                    text += f"📢 **Channel Post:** [View Here]({cached_data['channel_msg_link']})"
+                
+                await client.send_message(user_id, text, disable_web_page_preview=True)
+                return
+
+            # 2. Not in DB. Scrape redirect links
             ep_data = episodes[ep_num]
-            
             links = await get_direct_links(ep_data["url"])
             if not links:
                 await client.send_message(user_id, f"❌ Failed to extract links for Episode {ep_num}.")
@@ -176,28 +186,25 @@ async def process_episodes(client: Client, message: Message):
             tracker_messages = []
             job_payload = []
             
-            # 1. Create tracking messages and build the Matrix Payload
             for link in links:
                 msg = await client.send_message(
                     user_id, 
                     f"🎬 **{anime_name} - S{season} E{ep_num:02d}**\n📺 **{link['quality']}**\n⏳ *Booting GitHub Matrix Node...*"
                 )
                 tracker_messages.append(msg)
-                
                 job_payload.append({
                     "quality": link['quality'],
                     "url": link['url'],
                     "msg_id": msg.id
                 })
 
-            # 2. Trigger a single GitHub Action with the Matrix array
             success = await trigger_bypass_action(user_id, json.dumps(job_payload))
             if not success:
                 for m in tracker_messages:
                     await m.edit_text("❌ Failed to trigger GitHub Action.")
                 return
 
-            # 3. Synchronize using Telegram Message Polling
+            # 3. Poll Telegram Messages until GitHub finishes
             while True:
                 await asyncio.sleep(8) 
                 updated_msgs = await client.get_messages(user_id, message_ids=[m.id for m in tracker_messages])
@@ -207,12 +214,41 @@ async def process_episodes(client: Client, message: Message):
                     if um.text and "✅" not in um.text and "❌" not in um.text:
                         all_done = False
                         break
-                        
-                if all_done:
-                    break
+                if all_done: break
 
-    # Run all episodes through the Semaphore queue
+            # 🛑 4. Extract Final Links, Send to Channel, and Save to DB!
+            qualities_data = {}
+            for um in updated_msgs:
+                if not um.text or "✅" not in um.text: continue
+                
+                q_match = re.search(r'📺 \*\*(.*?)\*\*', um.text)
+                r_match = re.search(r'🔗 \*\*Target:\*\* `(.*?)`', um.text)
+                f_match = re.search(r'📥 \*\*Final Link:\*\* `(.*?)`', um.text)
+                
+                if q_match and r_match and f_match:
+                    qualities_data[q_match.group(1)] = {
+                        "redirect_url": r_match.group(1),
+                        "final_url": f_match.group(1)
+                    }
+
+            if qualities_data:
+                # Format Channel Message
+                chan_msg = f"🎬 **{anime_name}**\n**Season:** {season} | **Episode:** {ep_num:02d}\n\n"
+                for q, urls in qualities_data.items():
+                    chan_msg += f"📺 **{q}**\n📥 **Download:** [Click Here]({urls['final_url']})\n\n"
+                
+                channel_link = None
+                if config.CHANNEL_ID:
+                    try:
+                        sent_msg = await client.send_message(config.CHANNEL_ID, chan_msg, disable_web_page_preview=True)
+                        channel_link = sent_msg.link
+                    except Exception as e:
+                        print(f"Failed to send to channel: {e}")
+                
+                # Save to MongoDB
+                await save_episode(anime_name, season, ep_num, qualities_data, channel_link)
+                await client.send_message(user_id, f"✅ Episode {ep_num} saved to Database!")
+
     tasks = [process_single_episode(ep) for ep in valid_eps]
     await asyncio.gather(*tasks)
-    
     await message.reply_text("🎉 **All requested episodes have been fully processed!**")
