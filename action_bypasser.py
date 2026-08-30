@@ -13,7 +13,7 @@ TARGET_DOMAIN = "exeygo.com"
 DOMAIN_PREFIX = TARGET_DOMAIN.split('.')[0]
 
 def push_ui(tabs_state, is_done=False):
-    """Dynamically builds and updates the Telegram message for all 3 qualities."""
+    """Dynamically builds and updates the Telegram message."""
     if not links_data: return
     
     anime = links_data[0].get('anime_name', 'Unknown')
@@ -54,175 +54,183 @@ def run_multi_tab_bypass():
         sb.execute_cdp_cmd("Emulation.setTimezoneOverride", {"timezoneId": "America/New_York"})
         
         tabs_state = []
+        base_handles = []
         
-        # 1. Open all links in background tabs
+        # ==========================================
+        # CYCLE 0: Open Tabs
+        # ==========================================
         for idx, link in enumerate(links_data):
             if idx == 0:
-                sb.uc_open_with_reconnect(link["url"], reconnect_time=2)
+                sb.uc_open_with_reconnect(link["url"], reconnect_time=3)
             else:
-                # Open new tab and switch to it
                 sb.driver.execute_script(f"window.open('{link['url']}', '_blank');")
-                sb.switch_to_window(len(sb.driver.window_handles)-1)
+                sb.switch_to_window(idx)
                 sb.sleep(1)
                 
+            handle = sb.driver.current_window_handle
+            base_handles.append(handle)
             tabs_state.append({
                 "quality": link["quality"],
-                "handle": sb.driver.current_window_handle,
+                "handle": handle,
                 "status": "Starting...",
                 "final_url": None
             })
 
-        # Base handles are the 3 real tabs we care about
-        base_handles = [t["handle"] for t in tabs_state]
-        
         def destroy_ads(active_handle):
-            """Obliterates any tab that isn't one of our 3 main tabs."""
-            for h in sb.driver.window_handles:
-                if h not in base_handles:
-                    try:
-                        sb.driver.switch_to.window(h)
-                        sb.driver.close()
+            """Instantly kills any tab that isn't one of our 3 original tabs."""
+            handles = sb.driver.window_handles
+            if len(handles) > len(base_handles):
+                print("🚫 Ad detected! Closing popups...")
+                for h in handles:
+                    if h not in base_handles:
+                        try:
+                            sb.driver.switch_to.window(h)
+                            sb.driver.close()
+                        except: pass
+                sb.driver.switch_to.window(active_handle)
+
+        def ad_safe_click(selector, max_tries=6):
+            """
+            Clicks an element. If a new tab opens (ad), it closes it and retries.
+            If no new tab opens, it assumes the click successfully hit the button.
+            """
+            for _ in range(max_tries):
+                try: 
+                    sb.wait_for_element_visible(selector, timeout=3)
+                    sb.click(selector)
+                except: 
+                    try: sb.js_click(selector)
                     except: pass
-            sb.driver.switch_to.window(active_handle)
+                
+                sb.sleep(0.5)
+                
+                if len(sb.driver.window_handles) > len(base_handles):
+                    destroy_ads(sb.driver.current_window_handle)
+                    # Ad was clicked. Loop restarts to try clicking the real button again!
+                    continue
+                else:
+                    # No ad popped up! Click registered.
+                    break
 
         # ==========================================
-        # STEP 1: Toonworld Redirect (Cycle Tabs)
+        # CYCLE 1: Toonworld Redirect
         # ==========================================
         for t in tabs_state:
             sb.driver.switch_to.window(t["handle"])
-            t["status"] = "Navigating to Target..."
+            t["status"] = "Clicking Go to Destination..."
             push_ui(tabs_state)
             
-            try: sb.click('//div[contains(text(), "Manual System")]', timeout=3)
-            except: pass
-            
-            try: sb.click('button:contains("Go to Destination")', timeout=2)
-            except: pass
-            destroy_ads(t["handle"])
-            
-        sb.sleep(3) # Let all 3 tabs redirect in the background
+            ad_safe_click('//div[contains(text(), "Manual System")]', max_tries=3)
+            ad_safe_click('button:contains("Go to Destination")', max_tries=5)
+
+        print("⏳ Waiting for all tabs to redirect to Exeygo...")
+        sb.sleep(5) 
 
         # ==========================================
-        # STEP 2: Aggressive Continue (Cycle Tabs)
+        # CYCLE 2: First "Continue" Button
         # ==========================================
-        continue_selector = 'button[data-ref="continue"]'
-        
         for t in tabs_state:
             sb.driver.switch_to.window(t["handle"])
             
-            # If it didn't reach the target, skip
             if DOMAIN_PREFIX not in sb.get_current_url():
                 t["status"] = "❌ Failed to reach Exeygo."
                 continue
                 
-            t["status"] = "Attacking 'Continue' Button..."
+            t["status"] = "Clicking Continue..."
             push_ui(tabs_state)
             
-            # Aggressive Instant Clicking Loop
-            clicked_successfully = False
-            for _ in range(6):
-                try: sb.click(continue_selector, timeout=1)
-                except: 
-                    destroy_ads(t["handle"])
-                    # try: sb.js_click(continue_selector)
-                    # except: pass
-                    
-                # sb.sleep(0.5)
-                # destroy_ads(t["handle"])
-                
-                # Check if it submitted
-                if not sb.is_element_visible(continue_selector):
-                    clicked_successfully = True
-                    break
-                    
-            # Fallback: Wait for 'disabled' attribute to leave and try once more
-            if not clicked_successfully and sb.is_element_visible(continue_selector):
-                try:
-                    sb.wait_for_attribute_not_present(continue_selector, 'disabled', timeout=10)
-                    sb.click(continue_selector)
-                    sb.sleep(1)
-                    destroy_ads(t["handle"])
-                except: pass
+            try: sb.wait_for_attribute_not_present('button[data-ref="continue"]', 'disabled', timeout=10)
+            except: pass
+            
+            ad_safe_click('button[data-ref="continue"]')
 
         # ==========================================
-        # STEP 3: Cloudflare Turnstile (Cycle Tabs)
+        # CYCLE 3: Cloudflare Turnstile Checkbox
         # ==========================================
+        print("⏳ Waiting 3 seconds for Cloudflare to load safely across all tabs...")
+        sb.sleep(3)
+        
         cf_input = 'input[name="cf-turnstile-response"]'
+        
+        for t in tabs_state:
+            if "❌" in t["status"]: continue
+            sb.driver.switch_to.window(t["handle"])
+            t["status"] = "Checking Cloudflare..."
+            push_ui(tabs_state)
+            
+            if sb.is_element_present(cf_input):
+                token = sb.get_attribute(cf_input, "value")
+                if not (token and len(token) > 10):
+                    print("🪄 Clicking CF Checkbox...")
+                    try: sb.uc_gui_click_captcha()
+                    except: pass
+                    sb.sleep(1)
+                    destroy_ads(t["handle"])
+
+        # ==========================================
+        # CYCLE 4: Post-CF Submit Button
+        # ==========================================
         post_cf_btn = 'button#invisibleCaptchaShortlink, button[data-ref="captcha"], button:contains("I am not a robot")'
         
         for t in tabs_state:
             if "❌" in t["status"]: continue
-            
             sb.driver.switch_to.window(t["handle"])
-            t["status"] = "Bypassing Cloudflare..."
+            t["status"] = "Submitting CF Verification..."
             push_ui(tabs_state)
             
-            sb.sleep(2)
-            if sb.is_element_present(cf_input):
-                # Check if token is there
-                token = sb.get_attribute(cf_input, "value")
-                if not (token and len(token) > 10):
-                    sb.sleep(5)
-                    for _ in range(5): # Attack CF 3 times per tab
-                        try: sb.uc_gui_click_captcha()
-                        except: pass
-                        sb.sleep(2)
-                        destroy_ads(t["handle"])
-                        
-                        token = sb.get_attribute(cf_input, "value")
-                        if token and len(token) > 10: break
-                        
-                # Click Post CF Button Aggressively
-                for _ in range(5):
-                    try: sb.click(post_cf_btn, timeout=1)
-                    except: 
-                        try: sb.js_click(post_cf_btn)
-                        except: pass
-                    sb.sleep(1)
-                    destroy_ads(t["handle"])
-                    if not sb.is_element_visible(post_cf_btn): break
+            # Ensure token generated before clicking submit
+            try: sb.wait_for_element_present(f'{cf_input}[value]', timeout=15)
+            except: pass 
+            
+            ad_safe_click(post_cf_btn)
 
         # ==========================================
-        # STEP 4: Get Link (Cycle Tabs)
+        # CYCLE 5: Get Link & Retry Loop
         # ==========================================
-        get_link_selector = 'button:contains("Get Link"), a:contains("Get Link"), //a[contains(text(), "Get Link")]'
+        print("⏳ Global Wait: 10 seconds for 'Get Link' countdown...")
+        t["status"] = "Waiting 10s for Final Link..."
+        push_ui(tabs_state)
+        sb.sleep(10)
         
+        get_link_selector = 'a:contains("Get Link"), button:contains("Get Link"), //a[contains(text(), "Get Link")]'
+        
+        # 3 Retry Attempts, with 5 seconds wait between retries
+        for attempt in range(3):
+            failed_tabs = [t for t in tabs_state if not t["final_url"] and "❌" not in t["status"]]
+            
+            if not failed_tabs:
+                break # All tabs succeeded!
+                
+            if attempt > 0:
+                print(f"⏳ Waiting 5 seconds before Retry Attempt {attempt + 1}...")
+                sb.sleep(5)
+                
+            for t in failed_tabs:
+                sb.driver.switch_to.window(t["handle"])
+                t["status"] = f"Extracting Link (Try {attempt + 1}/3)..."
+                push_ui(tabs_state)
+                
+                ad_safe_click(get_link_selector)
+                sb.sleep(2) # Give the browser a second to process the redirect
+                
+                curr_url = sb.get_current_url()
+                if DOMAIN_PREFIX not in curr_url and "http" in curr_url:
+                    t["final_url"] = curr_url
+                    t["status"] = "✅ Extracted!"
+                else:
+                    t["status"] = "⚠️ Still on shortener. Retrying..."
+
+        # ==========================================
+        # FINISH: Screenshots for Failed Tabs
+        # ==========================================
         for t in tabs_state:
-            if "❌" in t["status"]: continue
-            
-            sb.driver.switch_to.window(t["handle"])
-            t["status"] = "Snatching Final Link..."
-            push_ui(tabs_state)
-            
-            try:
-                sb.wait_for_element_visible(get_link_selector, timeout=15)
+            if not t["final_url"]:
+                sb.driver.switch_to.window(t["handle"])
+                safe_name = t['quality'].replace(' ', '_')
+                sb.save_screenshot(f"screenshots/fail_{safe_name}.png")
+                t["status"] = "❌ Failed. See GitHub Screenshots."
                 
-                # Attack Get Link Button
-                for _ in range(5):
-                    try: sb.click(get_link_selector, timeout=1)
-                    except: 
-                        try: sb.js_click(get_link_selector)
-                        except: pass
-                    
-                    sb.sleep(1.5)
-                    destroy_ads(t["handle"])
-                    
-                    curr_url = sb.get_current_url()
-                    if "http" in curr_url and DOMAIN_PREFIX not in curr_url:
-                        t["final_url"] = curr_url
-                        t["status"] = "✅ Extracted!"
-                        break
-                        
-                # Fallback if the loop failed but it actually redirected
-                if not t["final_url"]:
-                    t["final_url"] = sb.get_current_url()
-                    t["status"] = "✅ Extracted (Fallback)!"
-                    
-            except Exception as e:
-                t["status"] = "❌ Timeout waiting for Get Link."
-                sb.save_screenshot(f"screenshots/fail_{t['quality']}.png")
-                
-        # Final UI Push (Appends the Checkered Flag)
+        # Final UI Push
         push_ui(tabs_state, is_done=True)
 
 if __name__ == "__main__":
