@@ -100,7 +100,7 @@ def run_multi_tab_bypass():
             except: pass
             destroy_ads(t["handle"])
             
-        sb.sleep(5) # Let all 3 tabs redirect in the background
+        sb.sleep(3) # Let all 3 tabs redirect in the background
 
         # ==========================================
         # STEP 2: Aggressive Continue (Cycle Tabs)
@@ -123,21 +123,22 @@ def run_multi_tab_bypass():
             for _ in range(6):
                 try: sb.click(continue_selector, timeout=1)
                 except: 
-                    try: sb.js_click(continue_selector)
-                    except: pass
+                    destroy_ads(t["handle"])
+                    # try: sb.js_click(continue_selector)
+                    # except: pass
                     
-                sb.sleep(0.5)
-                destroy_ads(t["handle"])
+                # sb.sleep(0.5)
+                # destroy_ads(t["handle"])
                 
                 # Check if it submitted
-                if not sb.is_element_visible(continue_selector) or DOMAIN_PREFIX not in sb.get_current_url():
+                if not sb.is_element_visible(continue_selector):
                     clicked_successfully = True
                     break
                     
             # Fallback: Wait for 'disabled' attribute to leave and try once more
             if not clicked_successfully and sb.is_element_visible(continue_selector):
                 try:
-                    sb.wait_for_attribute_not_present(continue_selector, 'disabled', timeout=12)
+                    sb.wait_for_attribute_not_present(continue_selector, 'disabled', timeout=10)
                     sb.click(continue_selector)
                     sb.sleep(1)
                     destroy_ads(t["handle"])
@@ -161,7 +162,8 @@ def run_multi_tab_bypass():
                 # Check if token is there
                 token = sb.get_attribute(cf_input, "value")
                 if not (token and len(token) > 10):
-                    for _ in range(3): # Attack CF 3 times per tab
+                    sb.sleep(5)
+                    for _ in range(5): # Attack CF 3 times per tab
                         try: sb.uc_gui_click_captcha()
                         except: pass
                         sb.sleep(2)
