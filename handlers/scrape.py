@@ -148,68 +148,45 @@ async def process_episodes(client: Client, message: Message):
         return
 
     episodes = state["episodes"]
-    # Filter only episodes that actually exist in the dictionary
     valid_eps = sorted([i for i in ep_indices if i in episodes])
     
     if not valid_eps:
-        await message.reply_text("❌ No valid episodes found matching those numbers.")
+        await message.reply_text("❌ No valid episodes found.")
         return
         
     USER_STATE.pop(user_id, None)
-    await message.reply_text(f"🚀 Queuing {len(valid_eps)} episodes. (Max 3 concurrently)...")
+    await message.reply_text(f"🚀 Queuing {len(valid_eps)} episodes. (Processing 1 episode at a time)...")
     
     anime_name = state["anime_name"]
     season = state["season"]
     
-    # Restrict to 3 concurrent episodes
-    semaphore = asyncio.Semaphore(3)
+    semaphore = asyncio.Semaphore(1) # We process 1 episode at a time (which processes its 3 qualities in parallel tabs)
 
     async def process_single_episode(ep_num):
         async with semaphore:
             ep_data = episodes[ep_num]
             
-            # 1. Scrape redirect links
             links = await get_direct_links(ep_data["url"])
             if not links:
                 await client.send_message(user_id, f"❌ Failed to extract links for Episode {ep_num}.")
                 return
 
-            tracker_messages = []
+            # Create ONE tracking message for the whole episode
+            msg = await client.send_message(
+                user_id, 
+                f"🎬 **{anime_name} - S{season} E{ep_num:02d}**\n⏳ *Booting GitHub Cloud Server for {len(links)} links...*"
+            )
             
-            # 2. Trigger 1 Github Action per quality
-            for link in links:
-                quality = link['quality']
-                redirect_url = link['url']
-                
-                # Create a tracking message on Telegram
-                msg = await client.send_message(
-                    user_id, 
-                    f"🎬 **{anime_name} - S{season} E{ep_num:02d}**\n📺 **{quality}**\n⏳ *Booting GitHub Cloud Server...*"
-                )
-                tracker_messages.append(msg)
-                
-                # Trigger Action
-                await trigger_bypass_action(user_id, msg.id, redirect_url, quality)
+            # Trigger 1 Action containing all links
+            await trigger_bypass_action(user_id, msg.id, anime_name, season, ep_num, links)
 
-            # 3. Synchronize using Telegram Message Polling
-            # Koyeb waits here until Github Action finishes editing the message
+            # Poll until GitHub edits the message with the final ✅ or ❌
             while True:
-                await asyncio.sleep(8) # Poll every 8 seconds
-                
-                # Fetch the latest state of these messages
-                updated_msgs = await client.get_messages(user_id, message_ids=[m.id for m in tracker_messages])
-                
-                # Check if all messages have been marked as Done (✅) or Failed (❌)
-                all_done = True
-                for um in updated_msgs:
-                    if "✅" not in um.text and "❌" not in um.text:
-                        all_done = False
-                        break
-                        
-                if all_done:
+                await asyncio.sleep(8) 
+                updated_msg = await client.get_messages(user_id, message_ids=msg.id)
+                if "✅" in updated_msg.text or "❌" in updated_msg.text:
                     break
 
-    # Run all episodes through the Semaphore queue
     tasks = [process_single_episode(ep) for ep in valid_eps]
     await asyncio.gather(*tasks)
     

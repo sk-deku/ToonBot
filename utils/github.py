@@ -1,8 +1,8 @@
 import aiohttp
+import json
 import config
 
-async def trigger_bypass_action(chat_id: int, message_id: int, redirect_url: str, quality: str):
-    """Triggers 1 GitHub Action Job per Quality."""
+async def trigger_bypass_action(chat_id: int, message_id: int, anime_name: str, season: str, episode: int, links: list):
     url = f"https://api.github.com/repos/{config.GITHUB_REPO}/actions/workflows/bypass.yml/dispatches"
     
     headers = {
@@ -15,8 +15,10 @@ async def trigger_bypass_action(chat_id: int, message_id: int, redirect_url: str
         "inputs": {
             "chat_id": str(chat_id),
             "message_id": str(message_id),
-            "redirect_url": redirect_url,
-            "quality": quality,
+            "anime_name": anime_name,
+            "season": str(season),
+            "episode": str(episode),
+            "links_json": json.dumps(links),
             "bot_token": config.BOT_TOKEN 
         }
     }

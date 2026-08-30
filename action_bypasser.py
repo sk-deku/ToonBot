@@ -1,217 +1,204 @@
 import os
+import json
 import requests
 from seleniumbase import SB
 
 CHAT_ID = os.environ.get("CHAT_ID")
 MESSAGE_ID = os.environ.get("MESSAGE_ID")
-REDIRECT_URL = os.environ.get("REDIRECT_URL")
-QUALITY = os.environ.get("QUALITY")
+ANIME_NAME = os.environ.get("ANIME_NAME")
+SEASON = os.environ.get("SEASON")
+EPISODE = os.environ.get("EPISODE")
+LINKS_JSON = os.environ.get("LINKS_JSON")
 BOT_TOKEN = os.environ.get("BOT_TOKEN")
 
 def update_status(text):
-    """Live updates the Telegram message."""
-    url = f"https://api.telegram.org/bot{BOT_TOKEN}/editMessageText"
-    payload = {
-        "chat_id": CHAT_ID, 
-        "message_id": MESSAGE_ID, 
-        "text": text, 
-        "disable_web_page_preview": True
-    }
-    requests.post(url, json=payload)
+    requests.post(
+        f"https://api.telegram.org/bot{BOT_TOKEN}/editMessageText", 
+        json={"chat_id": CHAT_ID, "message_id": MESSAGE_ID, "text": text, "disable_web_page_preview": True}
+    )
 
-def bypass_link(url: str, target_domain: str):
+def bypass_all_links(links, target_domain):
+    custom_args = "--disable-dev-shm-usage --no-sandbox"
     
-    # We only use the absolute bare minimum Docker flags. 
-    # Let SeleniumBase UC handle the stealth naturally!
-    with SB(
-        uc=True, 
-        headless=False, 
-        page_load_strategy="normal", 
-        proxy="socks5://127.0.0.1:40000", # ROUTES TRAFFIC THROUGH CLOUDFLARE WARP
-        chromium_arg="--disable-dev-shm-usage --no-sandbox"
-    ) as sb:
+    with SB(uc=True, headless=False, page_load_strategy="normal", proxy="socks5://127.0.0.1:40000", chromium_arg=custom_args) as sb:
         sb.maximize_window()
-
-        max_retries = 8
-        success = False
+        sb.execute_cdp_cmd("Emulation.setTimezoneOverride", {"timezoneId": "America/New_York"})
+        
         domain_prefix = target_domain.split('.')[0]
-        main_tab = None 
+        tabs = []
         
-        update_status(f"📺 **{QUALITY}**\n🔄 Step 1: Navigating to Redirector...")
+        ep_num = int(EPISODE)
+        base_msg = f"🎬 **{ANIME_NAME}**\n**Season:** {SEASON} | **Episode:** {ep_num:02d}\n\n"
         
-        def close_ads(keep_handle):
-            """Instantly destroys ad tabs."""
+        update_status(base_msg + "🔄 **Opening all links in parallel tabs...**")
+
+        # ==========================================
+        # INITIALIZATION: Open all tabs
+        # ==========================================
+        for i, link in enumerate(links):
+            if i > 0:
+                sb.execute_script("window.open('');")
+                sb.switch_to_window(i)
+            
+            sb.uc_open_with_reconnect(link['url'], reconnect_time=2)
+            tabs.append({
+                "quality": link['quality'],
+                "original_url": link['url'],
+                "handle": sb.driver.current_window_handle,
+                "final_url": None,
+                "failed": False
+            })
+
+        # List of our legitimate tabs. Anything else is an ad!
+        safe_handles = [t["handle"] for t in tabs]
+
+        def close_ads(active_handle):
+            """Closes any window that is not in our safe list."""
             handles = sb.driver.window_handles
-            if len(handles) > 1:
+            if len(handles) > len(safe_handles):
                 for h in handles:
-                    if h != keep_handle:
-                        sb.driver.switch_to.window(h)
-                        sb.driver.close()
-                sb.driver.switch_to.window(keep_handle)
+                    if h not in safe_handles:
+                        try:
+                            sb.driver.switch_to.window(h)
+                            sb.driver.close()
+                        except: pass
+                sb.driver.switch_to.window(active_handle)
 
         # ==========================================
-        # STEP 1: INITIAL REDIRECT
+        # STEP 1: Redirect Phase (Round Robin)
         # ==========================================
-        for attempt in range(max_retries):
-            # uc_open_with_reconnect safely drops CDP connections while loading
-            sb.uc_open_with_reconnect(url, reconnect_time=3)
-            sb.sleep(2) 
-            
+        update_status(base_msg + "🔄 **Phase 1:** Processing initial redirects...")
+        for tab in tabs:
+            sb.driver.switch_to.window(tab["handle"])
             try:
-                manual_xpath = '//div[contains(text(), "Manual System")]'
-                sb.wait_for_element_visible(manual_xpath, timeout=4)
-                sb.click(manual_xpath)
-                sb.sleep(1)
+                if sb.is_element_visible('//div[contains(text(), "Manual System")]', timeout=1):
+                    sb.click('//div[contains(text(), "Manual System")]')
             except: pass
-            
             try:
-                btn_xpath = 'button:contains("Go to Destination")'
-                sb.wait_for_element_visible(btn_xpath, timeout=2)
-                sb.click(btn_xpath)
+                if sb.is_element_visible('button:contains("Go to Destination")', timeout=1):
+                    sb.click('button:contains("Go to Destination")')
             except: pass
-            
-            sb.sleep(5) 
-            
-            for _ in range(15):
-                for handle in sb.driver.window_handles:
-                    try:
-                        sb.driver.switch_to.window(handle)
-                        if domain_prefix in sb.get_current_url():
-                            main_tab = handle
-                            break
-                    except: pass
-                if main_tab: break
-                sb.sleep(1)
-            
-            if main_tab:
-                success = True
-                close_ads(main_tab)
-                break
-                
-        if not success: 
-            sb.save_screenshot("screenshots/error_step1.png")
-            return False, "Failed to reach target."
+
+        # Let all tabs redirect simultaneously in the background!
+        sb.sleep(6) 
+
+        for tab in tabs:
+            sb.driver.switch_to.window(tab["handle"])
+            close_ads(tab["handle"])
+            if domain_prefix not in sb.get_current_url():
+                tab["failed"] = True
 
         # ==========================================
-        # STEP 2: CONTINUE BUTTON
+        # STEP 2: Continue Button (Aggressive Click)
         # ==========================================
-        update_status(f"📺 **{QUALITY}**\n⏳ Step 2: Waiting for Continue Button...")
+        update_status(base_msg + "⏳ **Phase 2:** Bypassing ad overlays...")
         continue_selector = 'button[data-ref="continue"]'
-        sb.wait_for_element_visible(continue_selector, timeout=10)
-        sb.wait_for_attribute_not_present(continue_selector, 'disabled', timeout=20)
         
-        for _ in range(5):
-            try: sb.click(continue_selector)
-            except: sb.js_click(continue_selector)
-            sb.sleep(2) 
-            close_ads(main_tab)
+        for tab in [t for t in tabs if not t["failed"]]:
+            sb.driver.switch_to.window(tab["handle"])
             
-            current_url = sb.get_current_url()
-            if domain_prefix not in current_url:
-                sb.go_back()
-                sb.wait_for_attribute_not_present(continue_selector, 'disabled', timeout=10)
-            else:
-                if not sb.is_element_visible(continue_selector): break
+            for _ in range(6):
+                try:
+                    # AGGRESSIVE: Try instantly
+                    sb.click(continue_selector, timeout=0.5)
+                except:
+                    # FALLBACK: Wait up to 10s if button isn't loaded yet
+                    try:
+                        sb.wait_for_element_visible(continue_selector, timeout=10)
+                        sb.click(continue_selector)
+                    except:
+                        try: sb.js_click(continue_selector)
+                        except: pass
+                
+                sb.sleep(1)
+                close_ads(tab["handle"])
+                
+                if domain_prefix not in sb.get_current_url():
+                    sb.go_back()
+                    sb.sleep(1)
+                else:
+                    if not sb.is_element_visible(continue_selector):
+                        break
 
         # ==========================================
-        # STEP 3: CLOUDFLARE SHIELD DESTRUCTION
+        # STEP 3: Cloudflare Verification
         # ==========================================
-        update_status(f"📺 **{QUALITY}**\n🛡️ Step 3: Solving Cloudflare Turnstile...")
+        update_status(base_msg + "🛡️ **Phase 3:** Solving Cloudflare in all tabs...")
         cf_input = 'input[name="cf-turnstile-response"]'
         
-        sb.sleep(4) 
-        
-        if sb.is_element_present(cf_input):
-            sb.save_screenshot("screenshots/1_before_cf_click.png")
+        for tab in [t for t in tabs if not t["failed"]]:
+            sb.driver.switch_to.window(tab["handle"])
+            sb.sleep(2)
             
-            token_val = sb.get_attribute(cf_input, "value")
-            if not (token_val and len(token_val) > 10):
-                cf_solved = False
-                
-                # Try clicking up to 6 times in case ads block the widget
-                for cf_attempt in range(6):
-                    update_status(f"📺 **{QUALITY}**\n🛡️ Step 3: Clicking CF (Attempt {cf_attempt+1}/6)...")
-                    pages_before = len(sb.driver.window_handles)
-                    
+            if sb.is_element_present(cf_input):
+                val = sb.get_attribute(cf_input, "value")
+                if not (val and len(val) > 10):
+                    for cf_att in range(4):
+                        try: sb.uc_gui_click_captcha()
+                        except: pass
+                        sb.sleep(2)
+                        close_ads(tab["handle"])
+                        
+                        # Wait a bit for token
+                        for _ in range(5):
+                            val = sb.get_attribute(cf_input, "value")
+                            if val and len(val) > 10: break
+                            sb.sleep(1)
+                        if val and len(val) > 10: break
+
+                post_cf_btn = 'button#invisibleCaptchaShortlink, button[data-ref="captcha"], button:contains("I am not a robot")'
+                for _ in range(4):
                     try:
-                        # Built-in SB method avoids CDP leaks while clicking
-                        sb.uc_gui_click_captcha()
-                    except: pass
-                        
-                    sb.sleep(2) 
-                    
-                    # Did an Ad pop up?
-                    if len(sb.driver.window_handles) > pages_before:
-                        close_ads(main_tab)
-                        sb.sleep(1)
-                        continue 
-                    
-                    # Check if Token Generated
-                    sb.save_screenshot(f"screenshots/2_after_cf_click_{cf_attempt}.png")
-                    for _ in range(12): 
-                        token_val = sb.get_attribute(cf_input, "value")
-                        if token_val and len(token_val) > 10:
-                            cf_solved = True
-                            break
-                        sb.sleep(1)
-                        
-                    if cf_solved: break
-                        
-                if not cf_solved:
-                    sb.save_screenshot("screenshots/3_cf_timeout_error.png")
-                    return False, "Cloudflare Token was not generated. Blocked by ads or IP."
-            
-            post_cf_btn = 'button#invisibleCaptchaShortlink, button[data-ref="captcha"], button:contains("I am not a robot")'
-            try:
-                sb.wait_for_element_visible(post_cf_btn, timeout=4)
-                for _ in range(5):
-                    try: sb.click(post_cf_btn)
-                    except: sb.js_click(post_cf_btn)
-                    sb.sleep(2)
-                    close_ads(main_tab)
+                        sb.click(post_cf_btn, timeout=1)
+                    except:
+                        try: sb.js_click(post_cf_btn)
+                        except: pass
+                    sb.sleep(1)
+                    close_ads(tab["handle"])
                     if not sb.is_element_visible(post_cf_btn): break
-            except: pass
 
         # ==========================================
-        # STEP 4: GET LINK
+        # STEP 4: Get Link (Aggressive Click)
         # ==========================================
-        update_status(f"📺 **{QUALITY}**\n⏳ Step 4: Waiting 7 seconds for 'Get Link'...")
-        get_link_selector = None
-        for _ in range(30): 
-            if sb.is_element_visible('a:contains("Get Link")'): get_link_selector = 'a:contains("Get Link")'; break
-            elif sb.is_element_visible('button:contains("Get Link")'): get_link_selector = 'button:contains("Get Link")'; break
-            elif sb.is_element_visible('//a[contains(text(), "Get Link")]'): get_link_selector = '//a[contains(text(), "Get Link")]'; break
-            elif sb.is_element_visible('//button[contains(text(), "Get Link")]'): get_link_selector = '//button[contains(text(), "Get Link")]'; break
-            sb.sleep(0.5)
+        update_status(base_msg + "⏳ **Phase 4:** Grabbing final destination links...")
         
-        if not get_link_selector: 
-            sb.save_screenshot("screenshots/error_step4.png")
-            return False, "Timeout waiting for Get Link."
-        
-        final_url = None
-        for _ in range(5):
-            try: sb.click(get_link_selector)
-            except: sb.js_click(get_link_selector)
-            sb.sleep(3) 
-            close_ads(main_tab)
+        for tab in [t for t in tabs if not t["failed"]]:
+            sb.driver.switch_to.window(tab["handle"])
+            get_link_selector = None
             
-            try:
-                for _ in range(15): 
-                    current_url = sb.get_current_url()
-                    if "http" in current_url and domain_prefix not in current_url:
-                        final_url = current_url
+            for _ in range(20): # Fast poll (10s)
+                if sb.is_element_visible('a:contains("Get Link")'): get_link_selector = 'a:contains("Get Link")'; break
+                elif sb.is_element_visible('button:contains("Get Link")'): get_link_selector = 'button:contains("Get Link")'; break
+                elif sb.is_element_visible('//a[contains(text(), "Get Link")]'): get_link_selector = '//a[contains(text(), "Get Link")]'; break
+                sb.sleep(0.5)
+
+            if get_link_selector:
+                for _ in range(5):
+                    try:
+                        sb.click(get_link_selector, timeout=0.5)
+                    except:
+                        try: sb.js_click(get_link_selector)
+                        except: pass
+                    
+                    sb.sleep(2)
+                    close_ads(tab["handle"])
+                    
+                    curr = sb.get_current_url()
+                    if "http" in curr and domain_prefix not in curr:
+                        tab["final_url"] = curr
                         break
-                    sb.sleep(0.5)
-                if final_url: break
-            except: pass
+
+        # Compile final results
+        final_msg = base_msg + "✅ **Processing Complete!**\n\n"
+        for tab in tabs:
+            final_msg += f"📺 **{tab['quality']}**\n"
+            if tab["final_url"]:
+                final_msg += f"📥 **Download:** `{tab['final_url']}`\n\n"
+            else:
+                final_msg += f"❌ **Failed:** Cloudflare or Ad Blocked.\n\n"
                 
-        if not final_url: final_url = sb.get_current_url()
-        return True, final_url
+        update_status(final_msg)
 
 if __name__ == "__main__":
-    success, result_url = bypass_link(REDIRECT_URL, "exeygo.com")
-    
-    if success:
-        update_status(f"✅ **{QUALITY}**\n🔗 **Target:** `{REDIRECT_URL}`\n📥 **Final Link:** `{result_url}`")
-    else:
-        update_status(f"❌ **{QUALITY}**\n🔗 **Target:** `{REDIRECT_URL}`\n**Error:** {result_url}")
+    links = json.loads(LINKS_JSON)
+    bypass_all_links(links, "exeygo.com")

@@ -7,9 +7,13 @@ on:
         required: true
       message_id:
         required: true
-      redirect_url:
+      anime_name:
         required: true
-      quality:
+      season:
+        required: true
+      episode:
+        required: true
+      links_json:
         required: true
       bot_token:
         required: true
@@ -31,7 +35,6 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y xvfb fluxbox python3-tk python3-dev x11-utils scrot curl gnupg
           
-          # Install Cloudflare WARP to mask GitHub's IP
           curl -fsSL https://pkg.cloudflareclient.com/pubkey.gpg | sudo gpg --yes --dearmor --output /usr/share/keyrings/cloudflare-warp-archive-keyring.gpg
           echo "deb [signed-by=/usr/share/keyrings/cloudflare-warp-archive-keyring.gpg] https://pkg.cloudflareclient.com/ $(lsb_release -cs) main" | sudo tee /etc/apt/sources.list.d/cloudflare-client.list
           sudo apt-get update
@@ -39,24 +42,25 @@ jobs:
 
       - name: Setup WARP Proxy
         run: |
-          # Register and start WARP in local proxy mode
           warp-cli --accept-tos registration new
           warp-cli --accept-tos mode proxy
           warp-cli --accept-tos proxy port 40000
           warp-cli --accept-tos connect
-          sleep 5 # Give it a few seconds to establish connection
+          sleep 5 
           warp-cli --accept-tos status
 
       - name: Install Python Dependencies
         run: |
           pip install seleniumbase requests
           
-      - name: Run Bypasser Script
+      - name: Run Multi-Tab Bypasser
         env:
           CHAT_ID: ${{ github.event.inputs.chat_id }}
           MESSAGE_ID: ${{ github.event.inputs.message_id }}
-          REDIRECT_URL: ${{ github.event.inputs.redirect_url }}
-          QUALITY: ${{ github.event.inputs.quality }}
+          ANIME_NAME: ${{ github.event.inputs.anime_name }}
+          SEASON: ${{ github.event.inputs.season }}
+          EPISODE: ${{ github.event.inputs.episode }}
+          LINKS_JSON: ${{ github.event.inputs.links_json }}
           BOT_TOKEN: ${{ github.event.inputs.bot_token }}
         run: |
           Xvfb :99 -screen 0 1920x1080x24 &
