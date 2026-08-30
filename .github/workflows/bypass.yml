@@ -7,12 +7,6 @@ on:
         required: true
       message_id:
         required: true
-      anime_name:
-        required: true
-      season:
-        required: true
-      episode:
-        required: true
       links_json:
         required: true
       bot_token:
@@ -38,6 +32,8 @@ jobs:
           curl -fsSL https://pkg.cloudflareclient.com/pubkey.gpg | sudo gpg --yes --dearmor --output /usr/share/keyrings/cloudflare-warp-archive-keyring.gpg
           echo "deb [signed-by=/usr/share/keyrings/cloudflare-warp-archive-keyring.gpg] https://pkg.cloudflareclient.com/ $(lsb_release -cs) main" | sudo tee /etc/apt/sources.list.d/cloudflare-client.list
           sudo apt-get update
+          
+          # Your preferred install command
           sudo apt-get install -y cloudflare-warp
 
       - name: Setup WARP Proxy
@@ -46,20 +42,17 @@ jobs:
           warp-cli --accept-tos mode proxy
           warp-cli --accept-tos proxy port 40000
           warp-cli --accept-tos connect
-          sleep 5 
+          sleep 5
           warp-cli --accept-tos status
 
       - name: Install Python Dependencies
         run: |
           pip install seleniumbase requests
           
-      - name: Run Multi-Tab Bypasser
+      - name: Run Bypasser Script
         env:
           CHAT_ID: ${{ github.event.inputs.chat_id }}
           MESSAGE_ID: ${{ github.event.inputs.message_id }}
-          ANIME_NAME: ${{ github.event.inputs.anime_name }}
-          SEASON: ${{ github.event.inputs.season }}
-          EPISODE: ${{ github.event.inputs.episode }}
           LINKS_JSON: ${{ github.event.inputs.links_json }}
           BOT_TOKEN: ${{ github.event.inputs.bot_token }}
         run: |

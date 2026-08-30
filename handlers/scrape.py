@@ -151,16 +151,17 @@ async def process_episodes(client: Client, message: Message):
     valid_eps = sorted([i for i in ep_indices if i in episodes])
     
     if not valid_eps:
-        await message.reply_text("❌ No valid episodes found.")
+        await message.reply_text("❌ No valid episodes found matching those numbers.")
         return
         
     USER_STATE.pop(user_id, None)
-    await message.reply_text(f"🚀 Queuing {len(valid_eps)} episodes. (Processing 1 episode at a time)...")
+    await message.reply_text(f"🚀 Queuing {len(valid_eps)} episodes. (Max 3 concurrently)...")
     
     anime_name = state["anime_name"]
     season = state["season"]
     
-    semaphore = asyncio.Semaphore(1) # We process 1 episode at a time (which processes its 3 qualities in parallel tabs)
+    # Process 3 episodes at a time
+    semaphore = asyncio.Semaphore(3)
 
     async def process_single_episode(ep_num):
         async with semaphore:
@@ -171,20 +172,26 @@ async def process_episodes(client: Client, message: Message):
                 await client.send_message(user_id, f"❌ Failed to extract links for Episode {ep_num}.")
                 return
 
-            # Create ONE tracking message for the whole episode
+            # Add anime info to the payload so GitHub can format the message
+            for link in links:
+                link['anime_name'] = anime_name
+                link['season'] = season
+                link['episode'] = ep_num
+            
+            # Create a single tracking message for this episode
             msg = await client.send_message(
                 user_id, 
-                f"🎬 **{anime_name} - S{season} E{ep_num:02d}**\n⏳ *Booting GitHub Cloud Server for {len(links)} links...*"
+                f"🎬 **{anime_name} - S{season} E{ep_num:02d}**\n⏳ *Booting GitHub Cloud Server (Multi-Tab Mode)...*"
             )
             
-            # Trigger 1 Action containing all links
-            await trigger_bypass_action(user_id, msg.id, anime_name, season, ep_num, links)
+            # Trigger Action (Sends all 3 links at once!)
+            await trigger_bypass_action(user_id, msg.id, links)
 
-            # Poll until GitHub edits the message with the final ✅ or ❌
+            # Polling: Wait until GitHub appends "🏁" to the message text
             while True:
-                await asyncio.sleep(8) 
+                await asyncio.sleep(8)
                 updated_msg = await client.get_messages(user_id, message_ids=msg.id)
-                if "✅" in updated_msg.text or "❌" in updated_msg.text:
+                if "🏁" in updated_msg.text:
                     break
 
     tasks = [process_single_episode(ep) for ep in valid_eps]
