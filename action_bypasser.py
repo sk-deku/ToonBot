@@ -222,10 +222,19 @@ def run_multi_tab_bypass():
         # ==========================================
         # STEP 5: Get Link (URL Changes to Destination)
         # ==========================================
-        get_link_selector = 'a:contains("Get Link"), button:contains("Get Link")'
+        # 🌟 Prioritized list of robust selectors for the "Get Link" button
+        get_link_selectors = [
+            'a.get-link',                             # Standard class
+            'button#get-link',                        # Standard ID
+            'form[action*="/go/"] button',            # Inside the final redirect form
+            'a[href*="/go/"]',                        # Direct anchor link to destination
+            'button:contains("Get Link")',            # Text fallback
+            '//a[contains(text(), "Get Link")]'       # XPath text fallback
+        ]
         
         # 🌟 Global Wait 10 seconds for ALL tabs countdowns to finish!
-        t["status"] = "⏳ Waiting 10s for Countdown..."
+        for t in tabs_state:
+            if not t["failed"]: t["status"] = "⏳ Waiting 10s for Countdown..."
         push_ui(tabs_state)
         sb.sleep(10)
         
@@ -239,10 +248,15 @@ def run_multi_tab_bypass():
                 push_ui(tabs_state)
                 
                 for _ in range(3):
-                    try: sb.click(get_link_selector, timeout=1)
-                    except: pass
+                    # Iterate through the robust selectors until one clicks
+                    for selector in get_link_selectors:
+                        try:
+                            if sb.is_element_visible(selector):
+                                sb.click(selector, timeout=1)
+                                break # Stop trying other selectors if one worked
+                        except: pass
                     
-                    sb.sleep(1)
+                    sb.sleep(1.5) # Give the redirect network request time to process
                     destroy_ads(t["handle"])
                     
                     # 🎯 SUCCESS CHECK: The URL finally changed away from Exeygo!
