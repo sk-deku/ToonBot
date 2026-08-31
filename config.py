@@ -11,5 +11,5 @@ PORT = int(os.environ.get("PORT", "8080"))
 GITHUB_TOKEN = os.environ.get("GITHUB_TOKEN", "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")
 GITHUB_REPO = os.environ.get("GITHUB_REPO", "sk-deku/ToonBot") # e.g., "JohnDoe/ToonBot"
 
-MONGO_URI = os.environ.get("MONGO_URI", "mongodb+srv://sivakumaramutha05:<db_password>@cluster0.dqvefw3.mongodb.net/?appName=Cluster0") # Your MongoDB Connection String
+MONGO_URI = os.environ.get("MONGO_URI", "mongodb+srv://sivakumaramutha05:Skesavan7@cluster0.dqvefw3.mongodb.net/?appName=Cluster0") # Your MongoDB Connection String
 LOG_CHANNEL = os.environ.get("LOG_CHANNEL", "-1002534246826") # e.g., "-100123456789"
