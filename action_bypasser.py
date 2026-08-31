@@ -26,23 +26,23 @@ def push_ui(tabs_state, is_done=False):
     season = links_data[0].get('season', '1')
     episode = int(links_data[0].get('episode', '1'))
     
-    msg = f"🎬 **Anime:** {anime}\n**Season:** {season}\n**Episode:** {episode:02d}\n\n"
+    msg = f"🎬 Anime: {anime}\nSeason: {season}\nEpisode: {episode:02d}\n\n"
     
     # 1. Print Already Cached Links
     for c in cached_data:
-        msg += f"📺 **{c['quality']}**\n🔗 `Source:` `{c['initial_url']}`\n📥 `Bypassed:` `{c['final_url']}`\n\n"
+        msg += f"📺 {c['quality']}\n🔗 Source: {c['initial_url']}\n📥 Bypassed: {c['final_url']}\n\n"
     
     # 2. Print Actively Bypassing Links
     for t in tabs_state:
-        msg += f"📺 **{t['quality']}**\n"
-        msg += f"🔗 `Source:` `{t['url']}`\n"
+        msg += f"📺 {t['quality']}\n"
+        msg += f"🔗 Source: {t['url']}\n"
         if t['final_url']:
-            msg += f"📥 `Bypassed:` `{t['final_url']}`\n\n"
+            msg += f"📥 Bypassed: {t['final_url']}\n\n"
         else:
             msg += f"🔄 *{t['status']}*\n\n"
             
     if is_done:
-        msg += "🏁 **PROCESS COMPLETED**"
+        msg += "🏁 PROCESS COMPLETED"
         
     # Send to User
     url = f"https://api.telegram.org/bot{BOT_TOKEN}/editMessageText"
