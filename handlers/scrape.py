@@ -6,6 +6,8 @@ from utils.state import SEARCH_CACHE, QUERY_CACHE, USER_STATE
 from keyboards import search_results_keyboard, confirm_anime_keyboard
 from utils.bypasser import process_toonworld_link
 from utils.github import trigger_bypass_action
+from utils.db import get_cached_episode, save_bypassed_link
+import config
 
 # ---------------------------------------------
 # 1. SEARCHING
@@ -155,46 +157,72 @@ async def process_episodes(client: Client, message: Message):
         return
         
     USER_STATE.pop(user_id, None)
-    await message.reply_text(f"🚀 Queuing {len(valid_eps)} episodes. (Max 3 concurrently)...")
+    await message.reply_text(f"🚀 Queuing {len(valid_eps)} episodes...")
     
     anime_name = state["anime_name"]
     season = state["season"]
-    
-    # Process 3 episodes at a time
     semaphore = asyncio.Semaphore(3)
 
     async def process_single_episode(ep_num):
         async with semaphore:
             ep_data = episodes[ep_num]
             
-            links = await get_direct_links(ep_data["url"])
-            if not links:
+            # 1. Scrape redirect links from WP
+            scraped_links = await get_direct_links(ep_data["url"])
+            if not scraped_links:
                 await client.send_message(user_id, f"❌ Failed to extract links for Episode {ep_num}.")
                 return
 
-            # Add anime info to the payload so GitHub can format the message
-            for link in links:
+            # 2. Check MongoDB for existing bypassed links
+            cached_data_dict = await get_cached_episode(anime_name, season, ep_num)
+            
+            missing_links = []
+            cached_links_list = []
+            
+            for link in scraped_links:
+                q = link['quality']
                 link['anime_name'] = anime_name
                 link['season'] = season
                 link['episode'] = ep_num
-            
-            # Create a single tracking message for this episode
-            msg = await client.send_message(
-                user_id, 
-                f"🎬 **{anime_name} - S{season} E{ep_num:02d}**\n⏳ *Booting GitHub Cloud Server (Multi-Tab Mode)...*"
-            )
-            
-            # Trigger Action (Sends all 3 links at once!)
-            await trigger_bypass_action(user_id, msg.id, links)
+                
+                if q in cached_data_dict:
+                    # Already exists in DB!
+                    cached_links_list.append({
+                        "quality": q,
+                        "initial_url": link['url'],
+                        "final_url": cached_data_dict[q]["final_url"]
+                    })
+                else:
+                    # Needs bypassing
+                    missing_links.append(link)
 
-            # Polling: Wait until GitHub appends "🏁" to the message text
-            while True:
-                await asyncio.sleep(8)
-                updated_msg = await client.get_messages(user_id, message_ids=msg.id)
-                if "🏁" in updated_msg.text:
-                    break
+            # 3. Decision Logic
+            if not missing_links:
+                # INSTANT SEND: Everything is already in the database!
+                msg_text = f"🎬 **Anime:** {anime_name}\n**Season:** {season}\n**Episode:** {ep_num:02d}\n\n"
+                for c in cached_links_list:
+                    msg_text += f"📺 **{c['quality']}**\n🔗 `Source:` `{c['initial_url']}`\n📥 `Bypassed:` `{c['final_url']}`\n\n"
+                msg_text += "⚡ *(Loaded instantly from Database)*"
+                
+                await client.send_message(user_id, msg_text)
+                if config.LOG_CHANNEL:
+                    await client.send_message(int(config.LOG_CHANNEL), msg_text)
+                    
+            else:
+                # TRIGGER GITHUB: Some or all links are missing
+                msg = await client.send_message(
+                    user_id, 
+                    f"🎬 **{anime_name} - S{season} E{ep_num:02d}**\n*(Found {len(cached_links_list)} in DB, {len(missing_links)} need bypassing)*\n⏳ *Booting GitHub Cloud Server...*"
+                )
+                
+                await trigger_bypass_action(user_id, msg.id, missing_links, cached_links_list)
+
+                while True:
+                    await asyncio.sleep(8)
+                    updated_msg = await client.get_messages(user_id, message_ids=msg.id)
+                    if "🏁" in updated_msg.text:
+                        break
 
     tasks = [process_single_episode(ep) for ep in valid_eps]
     await asyncio.gather(*tasks)
-    
     await message.reply_text("🎉 **All requested episodes have been fully processed!**")

@@ -2,44 +2,69 @@ import os
 import json
 import requests
 from seleniumbase import SB
+from pymongo import MongoClient
 
 CHAT_ID = os.environ.get("CHAT_ID")
 MESSAGE_ID = os.environ.get("MESSAGE_ID")
 LINKS_JSON = os.environ.get("LINKS_JSON")
+CACHED_JSON = os.environ.get("CACHED_JSON", "[]")
 BOT_TOKEN = os.environ.get("BOT_TOKEN")
+MONGO_URI = os.environ.get("MONGO_URI")
+LOG_CHANNEL = os.environ.get("LOG_CHANNEL")
 
 links_data = json.loads(LINKS_JSON)
+cached_data = json.loads(CACHED_JSON)
 TARGET_DOMAIN = "exeygo.com"
 DOMAIN_PREFIX = TARGET_DOMAIN.split('.')[0]
 
+db_client = MongoClient(MONGO_URI)
+links_collection = db_client['ToonBotDB']['bypassed_links']
+
 def push_ui(tabs_state, is_done=False):
-    """Updates Telegram with live progress of all 3 tabs."""
-    if not links_data: return
-    
+    """Updates Telegram with live progress and handles DB saving/Channel posting when done."""
     anime = links_data[0].get('anime_name', 'Unknown')
     season = links_data[0].get('season', '1')
     episode = int(links_data[0].get('episode', '1'))
     
     msg = f"🎬 **Anime:** {anime}\n**Season:** {season}\n**Episode:** {episode:02d}\n\n"
     
+    # 1. Print Already Cached Links
+    for c in cached_data:
+        msg += f"📺 **{c['quality']}**\n🔗 `Source:` `{c['initial_url']}`\n📥 `Bypassed:` `{c['final_url']}`\n\n"
+    
+    # 2. Print Actively Bypassing Links
     for t in tabs_state:
         msg += f"📺 **{t['quality']}**\n"
+        msg += f"🔗 `Source:` `{t['url']}`\n"
         if t['final_url']:
-            msg += f"📥 `{t['final_url']}`\n\n"
+            msg += f"📥 `Bypassed:` `{t['final_url']}`\n\n"
         else:
             msg += f"🔄 *{t['status']}*\n\n"
             
     if is_done:
         msg += "🏁 **PROCESS COMPLETED**"
         
+    # Send to User
     url = f"https://api.telegram.org/bot{BOT_TOKEN}/editMessageText"
-    payload = {
-        "chat_id": CHAT_ID, 
-        "message_id": MESSAGE_ID, 
-        "text": msg, 
-        "disable_web_page_preview": True
-    }
+    payload = {"chat_id": CHAT_ID, "message_id": MESSAGE_ID, "text": msg, "disable_web_page_preview": True}
     requests.post(url, json=payload)
+    
+    # If process is completely finished, save to DB and send to Channel
+    if is_done:
+        # Save newly bypassed links to DB
+        for t in tabs_state:
+            if t['final_url']:
+                links_collection.update_one(
+                    {"anime": anime, "season": season, "episode": episode, "quality": t['quality']},
+                    {"$set": {"initial_url": t['url'], "final_url": t['final_url']}},
+                    upsert=True
+                )
+                
+        # Send exact same message to Log Channel
+        if LOG_CHANNEL and LOG_CHANNEL.strip():
+            url_channel = f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage"
+            payload_channel = {"chat_id": LOG_CHANNEL, "text": msg, "disable_web_page_preview": True}
+            requests.post(url_channel, json=payload_channel)
 
 def run_multi_tab_bypass():
     custom_args = (

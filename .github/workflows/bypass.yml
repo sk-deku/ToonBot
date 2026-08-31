@@ -9,7 +9,13 @@ on:
         required: true
       links_json:
         required: true
+      cached_json:
+        required: true
       bot_token:
+        required: true
+      mongo_uri:
+        required: true
+      log_channel:
         required: true
 
 jobs:
@@ -28,12 +34,9 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y xvfb fluxbox python3-tk python3-dev x11-utils scrot curl gnupg
-          
           curl -fsSL https://pkg.cloudflareclient.com/pubkey.gpg | sudo gpg --yes --dearmor --output /usr/share/keyrings/cloudflare-warp-archive-keyring.gpg
           echo "deb [signed-by=/usr/share/keyrings/cloudflare-warp-archive-keyring.gpg] https://pkg.cloudflareclient.com/ $(lsb_release -cs) main" | sudo tee /etc/apt/sources.list.d/cloudflare-client.list
           sudo apt-get update
-          
-          # Your preferred install command
           sudo apt-get install -y cloudflare-warp
 
       - name: Setup WARP Proxy
@@ -47,26 +50,21 @@ jobs:
 
       - name: Install Python Dependencies
         run: |
-          pip install seleniumbase requests
+          pip install seleniumbase requests pymongo
           
       - name: Run Bypasser Script
         env:
           CHAT_ID: ${{ github.event.inputs.chat_id }}
           MESSAGE_ID: ${{ github.event.inputs.message_id }}
           LINKS_JSON: ${{ github.event.inputs.links_json }}
+          CACHED_JSON: ${{ github.event.inputs.cached_json }}
           BOT_TOKEN: ${{ github.event.inputs.bot_token }}
+          MONGO_URI: ${{ github.event.inputs.mongo_uri }}
+          LOG_CHANNEL: ${{ github.event.inputs.log_channel }}
         run: |
           Xvfb :99 -screen 0 1920x1080x24 &
           export DISPLAY=:99
           fluxbox &
           sleep 2
-          
           mkdir -p screenshots
           python action_bypasser.py
-
-      - name: Upload Screenshots
-        uses: actions/upload-artifact@v4 
-        if: always() 
-        with:
-          name: Bypass-Screenshots
-          path: screenshots/
