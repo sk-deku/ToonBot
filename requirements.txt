@@ -5,3 +5,4 @@ seleniumbase
 pyvirtualdisplay
 beautifulsoup4
 motor
+pymongo
