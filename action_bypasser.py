@@ -1,48 +1,56 @@
 import os
 import json
 import requests
-from seleniumbase import SB
 from pymongo import MongoClient
+from seleniumbase import SB
 
+# --- LOAD ENVIRONMENT VARIABLES ---
 CHAT_ID = os.environ.get("CHAT_ID")
 MESSAGE_ID = os.environ.get("MESSAGE_ID")
-LINKS_JSON = os.environ.get("LINKS_JSON")
+LINKS_JSON = os.environ.get("LINKS_JSON", "[]")
 CACHED_JSON = os.environ.get("CACHED_JSON", "[]")
 BOT_TOKEN = os.environ.get("BOT_TOKEN")
 MONGO_URI = os.environ.get("MONGO_URI")
 LOG_CHANNEL = os.environ.get("LOG_CHANNEL")
 
-links_data = json.loads(LINKS_JSON)
-cached_data = json.loads(CACHED_JSON)
+# --- PARSE JSON ---
+links_data = json.loads(LINKS_JSON) if LINKS_JSON else []
+cached_data = json.loads(CACHED_JSON) if CACHED_JSON else []
+
 TARGET_DOMAIN = "exeygo.com"
 DOMAIN_PREFIX = TARGET_DOMAIN.split('.')[0]
 
+# --- INIT MONGODB ---
 db_client = MongoClient(MONGO_URI)
 links_collection = db_client['ToonBotDB']['bypassed_links']
 
 def push_ui(tabs_state, is_done=False):
     """Updates Telegram with live progress and handles DB saving/Channel posting when done."""
-    anime = links_data[0].get('anime_name', 'Unknown')
-    season = links_data[0].get('season', '1')
-    episode = int(links_data[0].get('episode', '1'))
+    if not links_data and not cached_data: return
     
-    msg = f"🎬 Anime: {anime}\nSeason: {season}\nEpisode: {episode:02d}\n\n"
+    # Get anime details
+    ref_data = links_data[0] if links_data else cached_data[0]
+    anime = ref_data.get('anime_name', 'Unknown')
+    season = ref_data.get('season', '1')
+    episode = int(ref_data.get('episode', '1'))
+    
+    msg = f"🎬 **Anime:** {anime}\n**Season:** {season}\n**Episode:** {episode:02d}\n\n"
     
     # 1. Print Already Cached Links
     for c in cached_data:
-        msg += f"📺 {c['quality']}\n🔗 Source: {c['initial_url']}\n📥 Bypassed: {c['final_url']}\n\n"
+        msg += f"📺 **{c['quality']}**\n🔗 `Source:` `{c['initial_url']}`\n📥 `Bypassed:` `{c['final_url']}`\n\n"
     
     # 2. Print Actively Bypassing Links
     for t in tabs_state:
-        msg += f"📺 {t['quality']}\n"
-        msg += f"🔗 Source: {t['url']}\n"
+        msg += f"📺 **{t['quality']}**\n"
+        msg += f"🔗 `Source:` `{t['url']}`\n"
         if t['final_url']:
-            msg += f"📥 Bypassed: {t['final_url']}\n\n"
+            msg += f"📥 `Bypassed:` `{t['final_url']}`\n\n"
         else:
             msg += f"🔄 *{t['status']}*\n\n"
             
     if is_done:
-        msg += "🏁 PROCESS COMPLETED"
+        msg += "🏁 **PROCESS COMPLETED**"
         
     # Send to User
     url = f"https://api.telegram.org/bot{BOT_TOKEN}/editMessageText"
@@ -51,7 +59,6 @@ def push_ui(tabs_state, is_done=False):
     
     # If process is completely finished, save to DB and send to Channel
     if is_done:
-        # Save newly bypassed links to DB
         for t in tabs_state:
             if t['final_url']:
                 links_collection.update_one(
@@ -60,11 +67,11 @@ def push_ui(tabs_state, is_done=False):
                     upsert=True
                 )
                 
-        # Send exact same message to Log Channel
         if LOG_CHANNEL and LOG_CHANNEL.strip():
             url_channel = f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage"
             payload_channel = {"chat_id": LOG_CHANNEL, "text": msg, "disable_web_page_preview": True}
             requests.post(url_channel, json=payload_channel)
+
 
 def run_multi_tab_bypass():
     custom_args = (
@@ -72,15 +79,14 @@ def run_multi_tab_bypass():
         "--disable-blink-features=AutomationControlled "
         "--disable-webrtc-hw-encoding "
         "--disable-webrtc-hw-decoding "
-        "--disable-extensions" # Disables any default adblockers
+        "--disable-extensions"
     )
 
     with SB(uc=True, headless=False, page_load_strategy="normal", proxy="socks5://127.0.0.1:40000", chromium_arg=custom_args) as sb:
         sb.maximize_window()
         sb.execute_cdp_cmd("Emulation.setTimezoneOverride", {"timezoneId": "America/New_York"})
         
-        # 🛑 ANTI-ADBLOCK BYPASS 🛑
-        # Injects JS into every new page to trick the shortener into thinking ads are loading perfectly
+        # Anti-Adblock Bypass JS
         sb.execute_cdp_cmd("Page.addScriptToEvaluateOnNewDocument", {
             "source": """
                 Object.defineProperty(window, '__vhitBlocked', {get: () => 0, set: () => {}});
@@ -90,16 +96,10 @@ def run_multi_tab_bypass():
         
         tabs_state = []
         
-        # ==========================================
-        # TAB CREATION (FIXED URL DUPLICATION)
-        # ==========================================
         for idx, link in enumerate(links_data):
             if idx == 0:
-                # Only use reconnect on the very first tab to establish the stealth connection
                 sb.uc_open_with_reconnect(link["url"], reconnect_time=3)
             else:
-                # 🛑 FIX: Open subsequent tabs directly using JS to their exact URL!
-                # This prevents SeleniumBase from accidentally cloning the first tab's URL
                 sb.driver.execute_script(f"window.open('{link['url']}', '_blank');")
                 sb.switch_to_window(len(sb.driver.window_handles)-1)
                 sb.sleep(1)
@@ -116,7 +116,6 @@ def run_multi_tab_bypass():
         base_handles = [t["handle"] for t in tabs_state]
         
         def destroy_ads(active_handle):
-            """Instantly destroys any tab that isn't one of our 3 base tabs."""
             ad_closed = False
             for h in sb.driver.window_handles:
                 if h not in base_handles:
@@ -136,7 +135,7 @@ def run_multi_tab_bypass():
             t["status"] = "Navigating to Redirector..."
             push_ui(tabs_state)
             
-            for attempt in range(5):
+            for _ in range(5):
                 try: sb.click('//div[contains(text(), "Manual System")]', timeout=2)
                 except: pass
                 
@@ -147,7 +146,7 @@ def run_multi_tab_bypass():
                     t["status"] = f"✅ Reached {TARGET_DOMAIN}"
                     break
                 else:
-                    sb.open(t["url"]) # Safe fallback navigation
+                    sb.open(t["url"]) 
             
             if DOMAIN_PREFIX not in sb.get_current_url():
                 t["failed"] = True
@@ -156,7 +155,7 @@ def run_multi_tab_bypass():
         push_ui(tabs_state)
 
         # ==========================================
-        # STEP 2: Continue Button (AJAX - Anti Adblock)
+        # STEP 2: Continue Button
         # ==========================================
         continue_selector = 'button[data-ref="continue"]'
         
@@ -174,7 +173,6 @@ def run_multi_tab_bypass():
                     t["status"] = "✅ Continue Clicked!"
                     break 
                 
-                # 🛑 FIX: Forcefully strip the disabled attribute using JS just in case Adblock detection locked it!
                 try: sb.execute_script(f'document.querySelector("{continue_selector}").removeAttribute("disabled");')
                 except: pass
 
@@ -184,8 +182,7 @@ def run_multi_tab_bypass():
                     except: pass
                 
                 sb.sleep(1)
-                if destroy_ads(t["handle"]):
-                    continue 
+                if destroy_ads(t["handle"]): continue 
                 
                 if not sb.is_element_visible(continue_selector):
                     t["status"] = "✅ Continue Clicked!"
@@ -213,12 +210,10 @@ def run_multi_tab_bypass():
                         except: pass
                         sb.sleep(2)
                         
-                        if destroy_ads(t["handle"]):
-                            continue 
+                        if destroy_ads(t["handle"]): continue 
                             
                         token = sb.get_attribute(cf_input, "value")
-                        if token and len(token) > 10:
-                            break
+                        if token and len(token) > 10: break
 
             t["status"] = "✅ Cloudflare Passed!"
         push_ui(tabs_state)
@@ -248,8 +243,7 @@ def run_multi_tab_bypass():
                             except: pass
                         
                         sb.sleep(1)
-                        if destroy_ads(t["handle"]):
-                            continue
+                        if destroy_ads(t["handle"]): continue
                             
                         if not sb.is_element_visible(post_cf_btn):
                             t["status"] = "✅ Form Submitted!"
@@ -320,4 +314,15 @@ def run_multi_tab_bypass():
                 t["failed"] = True
                 sb.save_screenshot(f"screenshots/get_link_failed_{t['quality']}.png")
 
+        # 🏁 END OF SCRIPT: Push final DB Saves & Telegram Updates
         push_ui(tabs_state, is_done=True)
+
+
+if __name__ == "__main__":
+    # Start the multi-tab process if there are links to bypass
+    if links_data:
+        run_multi_tab_bypass()
+    else:
+        # If there were no links to bypass (everything was cached), 
+        # just print the UI once to mark it completed.
+        push_ui([], is_done=True)
