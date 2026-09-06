@@ -80,14 +80,14 @@ def run_multi_tab_bypass():
         
         tabs_state = []
         
-        # Open 3 Base Tabs
+        # 1. Open all links correctly
         for idx, link in enumerate(links_data):
             if idx == 0:
                 sb.uc_open_with_reconnect(link["url"], reconnect_time=2)
             else:
-                sb.driver.execute_script("window.open('');")
+                # 🛑 FIX 1: Open the exact URL directly. Prevents reconnect from overriding Tab 1
+                sb.driver.execute_script(f"window.open('{link['url']}', '_blank');")
                 sb.switch_to_window(len(sb.driver.window_handles)-1)
-                sb.uc_open_with_reconnect(link["url"], reconnect_time=2)
                 
             tabs_state.append({
                 "quality": link["quality"],
@@ -101,7 +101,6 @@ def run_multi_tab_bypass():
         base_handles = [t["handle"] for t in tabs_state]
         
         def destroy_ads(active_handle):
-            """Instantly destroys any tab that isn't one of our 3 base tabs."""
             ad_closed = False
             for h in sb.driver.window_handles:
                 if h not in base_handles:
@@ -128,12 +127,11 @@ def run_multi_tab_bypass():
                 try: sb.click('button:contains("Go to Destination")', timeout=2)
                 except: pass
                 
-                # Check if it reached Exeygo
                 if DOMAIN_PREFIX in sb.get_current_url():
                     t["status"] = f"✅ Reached {TARGET_DOMAIN}"
                     break
                 else:
-                    sb.uc_open_with_reconnect(t["url"], reconnect_time=2)
+                    sb.driver.get(t["url"]) # Use standard .get() for retries
             
             if DOMAIN_PREFIX not in sb.get_current_url():
                 t["failed"] = True
@@ -142,9 +140,15 @@ def run_multi_tab_bypass():
         push_ui(tabs_state)
 
         # ==========================================
-        # STEP 2: Continue Button (AJAX - Same Page)
+        # STEP 2: Continue Button (ADBLOCK BYPASS)
         # ==========================================
         continue_selector = 'button[data-ref="continue"]'
+        
+        # 🌟 Global Wait 7s to satisfy server-side timer (even if Adblock freezes UI timer)
+        for t in tabs_state:
+            if not t["failed"]: t["status"] = "⏳ Waiting 7s (Timer/Adblock Bypass)..."
+        push_ui(tabs_state)
+        sb.sleep(7)
         
         for t in tabs_state:
             if t["failed"]: continue
@@ -152,23 +156,29 @@ def run_multi_tab_bypass():
             t["status"] = "Clicking 'Continue'..."
             push_ui(tabs_state)
             
-            try: sb.wait_for_attribute_not_present(continue_selector, 'disabled', timeout=10)
+            # 🛑 FIX 2: ADBLOCK BYPASS - Forcefully delete the 'disabled' attribute
+            try:
+                sb.execute_script(f"""
+                    var btn = document.querySelector('{continue_selector}');
+                    if(btn) {{
+                        btn.removeAttribute('disabled');
+                        btn.classList.remove('disabled');
+                    }}
+                """)
             except: pass
             
             for _ in range(6):
                 if not sb.is_element_visible(continue_selector):
                     t["status"] = "✅ Continue Clicked!"
-                    break # Button disappeared, success!
+                    break 
                     
-                try: sb.click(continue_selector, timeout=1)
+                try: sb.js_click(continue_selector) # js_click bypasses physical overlays
                 except: pass
                 
-                sb.sleep(0.5)
-                # If an ad spawned, destroy it and repeat loop
+                sb.sleep(1)
                 if destroy_ads(t["handle"]):
                     continue 
                 
-                # If button disappeared after checking ads, success!
                 if not sb.is_element_visible(continue_selector):
                     t["status"] = "✅ Continue Clicked!"
                     break
@@ -176,9 +186,8 @@ def run_multi_tab_bypass():
         push_ui(tabs_state)
 
         # ==========================================
-        # STEP 3: Cloudflare Widget (AJAX - Same Page)
+        # STEP 3: Cloudflare Widget
         # ==========================================
-        # Global safety wait before CF starts
         sb.sleep(3) 
         cf_input = 'input[name="cf-turnstile-response"]'
         
@@ -190,16 +199,14 @@ def run_multi_tab_bypass():
             
             if sb.is_element_present(cf_input):
                 token = sb.get_attribute(cf_input, "value")
-                # If token is NOT generated yet
                 if not (token and len(token) > 10):
                     for _ in range(4):
                         try: sb.uc_gui_click_captcha()
                         except: pass
-                        sb.sleep(1)
+                        sb.sleep(1.5)
                         if destroy_ads(t["handle"]):
-                            continue # Ad blocked the click, retry!
+                            continue 
                             
-                        # Check token after click
                         token = sb.get_attribute(cf_input, "value")
                         if token and len(token) > 10:
                             break
@@ -208,7 +215,7 @@ def run_multi_tab_bypass():
         push_ui(tabs_state)
 
         # ==========================================
-        # STEP 4: Post-CF Submit (AJAX - Same Page)
+        # STEP 4: Post-CF Submit
         # ==========================================
         post_cf_btn = 'button#invisibleCaptchaShortlink, button[data-ref="captcha"], button:contains("I am not a robot")'
         
@@ -218,7 +225,6 @@ def run_multi_tab_bypass():
             t["status"] = "Submitting Captcha..."
             push_ui(tabs_state)
             
-            # Verify token exists before clicking
             if sb.is_element_present(cf_input):
                 token = sb.get_attribute(cf_input, "value")
                 if token and len(token) > 10:
@@ -227,10 +233,10 @@ def run_multi_tab_bypass():
                             t["status"] = "✅ Form Submitted!"
                             break
                             
-                        try: sb.click(post_cf_btn, timeout=1)
+                        try: sb.js_click(post_cf_btn)
                         except: pass
                         
-                        sb.sleep(0.5)
+                        sb.sleep(1)
                         if destroy_ads(t["handle"]):
                             continue
                             
@@ -240,31 +246,23 @@ def run_multi_tab_bypass():
                 else:
                     t["status"] = "❌ CF Token missing."
                     t["failed"] = True
-                    sb.save_screenshot(f"screenshots/cf_failed_{t['quality']}.png")
 
         push_ui(tabs_state)
 
         # ==========================================
-        # STEP 5: Get Link (URL Changes to Destination)
+        # STEP 5: Get Link
         # ==========================================
-        # 🌟 Prioritized list of robust selectors for the "Get Link" button
         get_link_selectors = [
-            'a.get-link',                             # Standard class
-            'button#get-link',                        # Standard ID
-            'form[action*="/go/"] button',            # Inside the final redirect form
-            'a[href*="/go/"]',                        # Direct anchor link to destination
-            'button:contains("Get Link")',            # Text fallback
-            '//a[contains(text(), "Get Link")]'       # XPath text fallback
+            'a.get-link', 'button#get-link', 'form[action*="/go/"] button',
+            'a[href*="/go/"]', 'button:contains("Get Link")', '//a[contains(text(), "Get Link")]'
         ]
         
-        # 🌟 Global Wait 10 seconds for ALL tabs countdowns to finish!
         for t in tabs_state:
             if not t["failed"]: t["status"] = "⏳ Waiting 10s for Countdown..."
         push_ui(tabs_state)
         sb.sleep(10)
         
         def attempt_get_link():
-            """Loops through all active tabs and tries to click Get Link"""
             for t in tabs_state:
                 if t["failed"] or t["final_url"]: continue
                 
@@ -273,47 +271,36 @@ def run_multi_tab_bypass():
                 push_ui(tabs_state)
                 
                 for _ in range(3):
-                    # Iterate through the robust selectors until one clicks
                     for selector in get_link_selectors:
                         try:
                             if sb.is_element_visible(selector):
-                                sb.click(selector, timeout=1)
-                                break # Stop trying other selectors if one worked
+                                sb.js_click(selector)
+                                break 
                         except: pass
                     
-                    sb.sleep(1.5) # Give the redirect network request time to process
+                    sb.sleep(2)
                     destroy_ads(t["handle"])
                     
-                    # 🎯 SUCCESS CHECK: The URL finally changed away from Exeygo!
                     current_url = sb.get_current_url()
                     if DOMAIN_PREFIX not in current_url and "http" in current_url:
                         t["final_url"] = current_url
                         t["status"] = "✅ Extracted!"
                         break
 
-        # Attempt 1
         attempt_get_link()
         
-        # Fallback Loop 1 (Wait 5s, retry failed)
         if any(not t["final_url"] and not t["failed"] for t in tabs_state):
             sb.sleep(5)
             attempt_get_link()
             
-        # Fallback Loop 2 (Wait 5s, retry failed)
         if any(not t["final_url"] and not t["failed"] for t in tabs_state):
             sb.sleep(5)
             attempt_get_link()
             
-        # Final Verification & Screenshotting
         for t in tabs_state:
             if not t["failed"] and not t["final_url"]:
                 sb.driver.switch_to.window(t["handle"])
                 t["status"] = "❌ Get Link Timeout"
                 t["failed"] = True
-                sb.save_screenshot(f"screenshots/get_link_failed_{t['quality']}.png")
 
-        # Push Final State
         push_ui(tabs_state, is_done=True)
-
-if __name__ == "__main__":
-    run_multi_tab_bypass()
