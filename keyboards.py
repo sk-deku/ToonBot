@@ -29,3 +29,11 @@ def confirm_anime_keyboard(item_id):
             InlineKeyboardButton("✏️ Overwrite", callback_data=f"overwrite_{item_id}")
         ]
     ])
+
+def cache_decision_keyboard():
+    return InlineKeyboardMarkup([
+        [
+            InlineKeyboardButton("🔄 Refetch All", callback_data="cache_refetch"),
+            InlineKeyboardButton("✅ Fetch Missing", callback_data="cache_missing")
+        ]
+    ])

@@ -4,7 +4,6 @@ import requests
 from pymongo import MongoClient
 from seleniumbase import SB
 
-# --- LOAD ENVIRONMENT VARIABLES ---
 CHAT_ID = os.environ.get("CHAT_ID")
 MESSAGE_ID = os.environ.get("MESSAGE_ID")
 LINKS_JSON = os.environ.get("LINKS_JSON", "[]")
@@ -13,22 +12,18 @@ BOT_TOKEN = os.environ.get("BOT_TOKEN")
 MONGO_URI = os.environ.get("MONGO_URI")
 LOG_CHANNEL = os.environ.get("LOG_CHANNEL")
 
-# --- PARSE JSON ---
 links_data = json.loads(LINKS_JSON) if LINKS_JSON else []
 cached_data = json.loads(CACHED_JSON) if CACHED_JSON else []
 
 TARGET_DOMAIN = "exeygo.com"
 DOMAIN_PREFIX = TARGET_DOMAIN.split('.')[0]
 
-# --- INIT MONGODB ---
 db_client = MongoClient(MONGO_URI)
 links_collection = db_client['ToonBotDB']['bypassed_links']
 
 def push_ui(tabs_state, is_done=False):
-    """Updates Telegram with live progress and handles DB saving/Channel posting when done."""
     if not links_data and not cached_data: return
     
-    # Get anime details
     ref_data = links_data[0] if links_data else cached_data[0]
     anime = ref_data.get('anime_name', 'Unknown')
     season = ref_data.get('season', '1')
@@ -36,11 +31,9 @@ def push_ui(tabs_state, is_done=False):
     
     msg = f"🎬 **Anime:** {anime}\n**Season:** {season}\n**Episode:** {episode:02d}\n\n"
     
-    # 1. Print Already Cached Links
     for c in cached_data:
         msg += f"📺 **{c['quality']}**\n🔗 `Source:` `{c['initial_url']}`\n📥 `Bypassed:` `{c['final_url']}`\n\n"
     
-    # 2. Print Actively Bypassing Links
     for t in tabs_state:
         msg += f"📺 **{t['quality']}**\n"
         msg += f"🔗 `Source:` `{t['url']}`\n"
@@ -52,15 +45,14 @@ def push_ui(tabs_state, is_done=False):
     if is_done:
         msg += "🏁 **PROCESS COMPLETED**"
         
-    # Send to User
     url = f"https://api.telegram.org/bot{BOT_TOKEN}/editMessageText"
     payload = {"chat_id": CHAT_ID, "message_id": MESSAGE_ID, "text": msg, "disable_web_page_preview": True}
     requests.post(url, json=payload)
     
-    # If process is completely finished, save to DB and send to Channel
     if is_done:
         for t in tabs_state:
             if t['final_url']:
+                # Upsert dynamically updates or inserts the DB record!
                 links_collection.update_one(
                     {"anime": anime, "season": season, "episode": episode, "quality": t['quality']},
                     {"$set": {"initial_url": t['url'], "final_url": t['final_url']}},
@@ -95,11 +87,13 @@ def run_multi_tab_bypass():
         
         tabs_state = []
         
-        # 🌟 Initialize tabs, but do NOT load URLs yet (Just-In-Time Loading)
         for idx, link in enumerate(links_data):
-            if idx > 0:
-                sb.driver.execute_script("window.open('about:blank', '_blank');")
+            if idx == 0:
+                sb.uc_open_with_reconnect(link["url"], reconnect_time=3)
+            else:
+                sb.driver.execute_script(f"window.open('{link['url']}', '_blank');")
                 sb.switch_to_window(len(sb.driver.window_handles)-1)
+                sb.sleep(1)
                 
             tabs_state.append({
                 "quality": link["quality"],
@@ -125,50 +119,35 @@ def run_multi_tab_bypass():
             return ad_closed
 
         # ==========================================
-        # STEP 1: Toonworld Redirect (JIT Loading)
+        # STEP 1: Toonworld Redirect (⚡ ULTRA FAST ⚡)
         # ==========================================
         for t in tabs_state:
             sb.driver.switch_to.window(t["handle"])
             t["status"] = "Navigating to Redirector..."
             push_ui(tabs_state)
             
-            # Load URL now. Tabs 2 and 3 will inherit cookies from Tab 1 and auto-redirect!
-            sb.uc_open_with_reconnect(t["url"], reconnect_time=2)
-            
-            for attempt in range(4):
-                # ⚡ FAST POLLING: Check if auto-redirect is happening (Wait up to 8s)
-                for _ in range(16):
-                    if DOMAIN_PREFIX in sb.get_current_url(): break
-                    sb.sleep(0.5)
-                    
+            # Check immediately if cookies bypassed the redirect logic
+            if DOMAIN_PREFIX in sb.get_current_url():
+                t["status"] = f"✅ Reached {TARGET_DOMAIN}"
+                continue
+                
+            for _ in range(8):
                 if DOMAIN_PREFIX in sb.get_current_url():
                     t["status"] = f"✅ Reached {TARGET_DOMAIN}"
                     break
                     
-                # If no auto-redirect, look for manual buttons
-                try: 
-                    if sb.is_element_visible('//div[contains(text(), "Manual System")]', timeout=1):
-                        sb.click('//div[contains(text(), "Manual System")]')
-                        sb.sleep(1)
-                except: pass
-                
-                try: 
-                    if sb.is_element_visible('button:contains("Go to Destination")', timeout=1):
-                        sb.click('button:contains("Go to Destination")')
-                except: pass
-                
-                # Check for redirect again after clicking
-                for _ in range(10):
-                    if DOMAIN_PREFIX in sb.get_current_url(): break
+                # is_element_visible is INSTANT (0s timeout). Doesn't delay if missing.
+                if sb.is_element_visible('//div[contains(text(), "Manual System")]'):
+                    try: sb.click('//div[contains(text(), "Manual System")]')
+                    except: pass
                     sb.sleep(0.5)
+                
+                if sb.is_element_visible('button:contains("Go to Destination")'):
+                    try: sb.click('button:contains("Go to Destination")')
+                    except: pass
                     
-                if DOMAIN_PREFIX in sb.get_current_url():
-                    t["status"] = f"✅ Reached {TARGET_DOMAIN}"
-                    break
-                else:
-                    if attempt < 3:
-                        sb.open(t["url"]) # Refresh only if we truly failed
-            
+                sb.sleep(1.5)
+                
             if DOMAIN_PREFIX not in sb.get_current_url():
                 t["failed"] = True
                 t["status"] = "❌ Failed at Step 1"
@@ -336,3 +315,10 @@ def run_multi_tab_bypass():
                 sb.save_screenshot(f"screenshots/get_link_failed_{t['quality']}.png")
 
         push_ui(tabs_state, is_done=True)
+
+
+if __name__ == "__main__":
+    if links_data:
+        run_multi_tab_bypass()
+    else:
+        push_ui([], is_done=True)
