@@ -22,6 +22,7 @@ db_client = MongoClient(MONGO_URI)
 links_collection = db_client['ToonBotDB']['bypassed_links']
 
 def push_ui(tabs_state, is_done=False):
+    """Updates Telegram with live progress and handles DB saving/Channel posting when done."""
     if not links_data and not cached_data: return
     
     ref_data = links_data[0] if links_data else cached_data[0]
@@ -29,19 +30,25 @@ def push_ui(tabs_state, is_done=False):
     season = ref_data.get('season', '1')
     episode = int(ref_data.get('episode', '1'))
     
-    msg = f"🎬 **Anime:** {anime}\n**Season:** {season}\n**Episode:** {episode:02d}\n\n"
+    # 🌟 NEW FORMATTING 🌟
+    msg = f"🎬 {anime}\n┈┈┈┈┈┈┈┈┈\n📺 Season {season} • Episode {episode:02d}\n\n"
     
+    # 1. Print Already Cached Links
     for c in cached_data:
-        msg += f"📺 **{c['quality']}**\n🔗 `Source:` `{c['initial_url']}`\n📥 `Bypassed:` `{c['final_url']}`\n\n"
+        msg += f"🎞 {c['quality']}\n"
+        msg += f"└ 🔗 [Source]({c['initial_url']})\n"
+        msg += f"└ 📥 Bypassed - `{c['final_url']}`\n\n"
     
+    # 2. Print Actively Bypassing Links
     for t in tabs_state:
-        msg += f"📺 **{t['quality']}**\n"
-        msg += f"🔗 `Source:` `{t['url']}`\n"
+        msg += f"🎞 {t['quality']}\n"
+        msg += f"└ 🔗 [Source]({t['url']})\n"
         if t['final_url']:
-            msg += f"📥 `Bypassed:` `{t['final_url']}`\n\n"
+            msg += f"└ 📥 Bypassed - `{t['final_url']}`\n\n"
         else:
-            msg += f"🔄 *{t['status']}*\n\n"
+            msg += f"└ 🔄 *{t['status']}*\n\n"
             
+    msg += "━━━━━━━━━━━━━━\n"
     if is_done:
         msg += "🏁 **PROCESS COMPLETED**"
         
@@ -52,7 +59,6 @@ def push_ui(tabs_state, is_done=False):
     if is_done:
         for t in tabs_state:
             if t['final_url']:
-                # Upsert dynamically updates or inserts the DB record!
                 links_collection.update_one(
                     {"anime": anime, "season": season, "episode": episode, "quality": t['quality']},
                     {"$set": {"initial_url": t['url'], "final_url": t['final_url']}},

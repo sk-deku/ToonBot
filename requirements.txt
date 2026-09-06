@@ -1,8 +1,6 @@
-pyrogram
-tgcrypto
-aiohttp
-seleniumbase
-pyvirtualdisplay
-beautifulsoup4
+pyrofork==2.3.61
+TgCrypto
+requests
+playwright
+python-dotenv
 motor
-pymongo
