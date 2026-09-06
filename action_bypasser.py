@@ -86,7 +86,6 @@ def run_multi_tab_bypass():
         sb.maximize_window()
         sb.execute_cdp_cmd("Emulation.setTimezoneOverride", {"timezoneId": "America/New_York"})
         
-        # Anti-Adblock Bypass JS
         sb.execute_cdp_cmd("Page.addScriptToEvaluateOnNewDocument", {
             "source": """
                 Object.defineProperty(window, '__vhitBlocked', {get: () => 0, set: () => {}});
@@ -96,13 +95,11 @@ def run_multi_tab_bypass():
         
         tabs_state = []
         
+        # 🌟 Initialize tabs, but do NOT load URLs yet (Just-In-Time Loading)
         for idx, link in enumerate(links_data):
-            if idx == 0:
-                sb.uc_open_with_reconnect(link["url"], reconnect_time=3)
-            else:
-                sb.driver.execute_script(f"window.open('{link['url']}', '_blank');")
+            if idx > 0:
+                sb.driver.execute_script("window.open('about:blank', '_blank');")
                 sb.switch_to_window(len(sb.driver.window_handles)-1)
-                sb.sleep(1)
                 
             tabs_state.append({
                 "quality": link["quality"],
@@ -128,25 +125,49 @@ def run_multi_tab_bypass():
             return ad_closed
 
         # ==========================================
-        # STEP 1: Toonworld Redirect
+        # STEP 1: Toonworld Redirect (JIT Loading)
         # ==========================================
         for t in tabs_state:
             sb.driver.switch_to.window(t["handle"])
             t["status"] = "Navigating to Redirector..."
             push_ui(tabs_state)
             
-            for _ in range(5):
-                try: sb.click('//div[contains(text(), "Manual System")]', timeout=2)
+            # Load URL now. Tabs 2 and 3 will inherit cookies from Tab 1 and auto-redirect!
+            sb.uc_open_with_reconnect(t["url"], reconnect_time=2)
+            
+            for attempt in range(4):
+                # ⚡ FAST POLLING: Check if auto-redirect is happening (Wait up to 8s)
+                for _ in range(16):
+                    if DOMAIN_PREFIX in sb.get_current_url(): break
+                    sb.sleep(0.5)
+                    
+                if DOMAIN_PREFIX in sb.get_current_url():
+                    t["status"] = f"✅ Reached {TARGET_DOMAIN}"
+                    break
+                    
+                # If no auto-redirect, look for manual buttons
+                try: 
+                    if sb.is_element_visible('//div[contains(text(), "Manual System")]', timeout=1):
+                        sb.click('//div[contains(text(), "Manual System")]')
+                        sb.sleep(1)
                 except: pass
                 
-                try: sb.click('button:contains("Go to Destination")', timeout=2)
+                try: 
+                    if sb.is_element_visible('button:contains("Go to Destination")', timeout=1):
+                        sb.click('button:contains("Go to Destination")')
                 except: pass
                 
+                # Check for redirect again after clicking
+                for _ in range(10):
+                    if DOMAIN_PREFIX in sb.get_current_url(): break
+                    sb.sleep(0.5)
+                    
                 if DOMAIN_PREFIX in sb.get_current_url():
                     t["status"] = f"✅ Reached {TARGET_DOMAIN}"
                     break
                 else:
-                    sb.open(t["url"]) 
+                    if attempt < 3:
+                        sb.open(t["url"]) # Refresh only if we truly failed
             
             if DOMAIN_PREFIX not in sb.get_current_url():
                 t["failed"] = True
@@ -314,15 +335,4 @@ def run_multi_tab_bypass():
                 t["failed"] = True
                 sb.save_screenshot(f"screenshots/get_link_failed_{t['quality']}.png")
 
-        # 🏁 END OF SCRIPT: Push final DB Saves & Telegram Updates
         push_ui(tabs_state, is_done=True)
-
-
-if __name__ == "__main__":
-    # Start the multi-tab process if there are links to bypass
-    if links_data:
-        run_multi_tab_bypass()
-    else:
-        # If there were no links to bypass (everything was cached), 
-        # just print the UI once to mark it completed.
-        push_ui([], is_done=True)
