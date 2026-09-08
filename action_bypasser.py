@@ -52,11 +52,16 @@ def push_ui(tabs_state, is_done=False):
     if is_done:
         msg += "🏁 <b>PROCESS COMPLETED</b>"
 
-        
     url = f"https://api.telegram.org/bot{BOT_TOKEN}/editMessageText"
-    payload = {"chat_id": CHAT_ID, "message_id": MESSAGE_ID, "text": msg, "disable_web_page_preview": True}
+    payload = {
+        "chat_id": CHAT_ID,
+        "message_id": MESSAGE_ID,
+        "text": msg,
+        "parse_mode": "HTML",
+        "disable_web_page_preview": True
+    }
     requests.post(url, json=payload)
-    
+
     if is_done:
         for t in tabs_state:
             if t['final_url']:
@@ -65,10 +70,15 @@ def push_ui(tabs_state, is_done=False):
                     {"$set": {"initial_url": t['url'], "final_url": t['final_url']}},
                     upsert=True
                 )
-                
+        
         if LOG_CHANNEL and LOG_CHANNEL.strip():
             url_channel = f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage"
-            payload_channel = {"chat_id": LOG_CHANNEL, "text": msg, "disable_web_page_preview": True}
+            payload_channel = {
+                "chat_id": LOG_CHANNEL,
+                "text": msg,
+                "parse_mode": "HTML",
+                "disable_web_page_preview": True
+            }
             requests.post(url_channel, json=payload_channel)
 
 
