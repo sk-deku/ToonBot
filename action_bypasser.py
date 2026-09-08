@@ -35,22 +35,23 @@ def push_ui(tabs_state, is_done=False):
     
     # 1. Print Already Cached Links
     for c in cached_data:
-        msg += f"🎞 {c['quality']}\n"
-        msg += f"└ 🔗 [Source]({c['initial_url']})\n"
-        msg += f"└ 📥 Bypassed - `{c['final_url']}`\n\n"
-    
+        msg += f"🎞 <b>{c['quality']}</b><br>"
+        msg += f"└ 🔗 <a href='{c['initial_url']}'>Source</a><br>"
+        msg += f"└ 📥 Bypassed - <code>{c['final_url']}</code><br><br>"
+
     # 2. Print Actively Bypassing Links
     for t in tabs_state:
-        msg += f"🎞 {t['quality']}\n"
-        msg += f"└ 🔗 [Source]({t['url']})\n"
+        msg += f"🎞 <b>{t['quality']}</b><br>"
+        msg += f"└ 🔗 <a href='{t['url']}'>Source</a><br>"
         if t['final_url']:
-            msg += f"└ 📥 Bypassed - `{t['final_url']}`\n\n"
+            msg += f"└ 📥 Bypassed - <code>{t['final_url']}</code><br><br>"
         else:
-            msg += f"└ 🔄 *{t['status']}*\n\n"
+            msg += f"└ 🔄 <i>{t['status']}</i><br><br>"
             
-    msg += "━━━━━━━━━━━━━━\n"
+    msg += "━━━━━━━━━━━━━━<br>"
     if is_done:
-        msg += "🏁 **PROCESS COMPLETED**"
+        msg += "🏁 <b>PROCESS COMPLETED</b>"
+
         
     url = f"https://api.telegram.org/bot{BOT_TOKEN}/editMessageText"
     payload = {"chat_id": CHAT_ID, "message_id": MESSAGE_ID, "text": msg, "disable_web_page_preview": True}
