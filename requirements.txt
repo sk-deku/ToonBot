@@ -4,3 +4,4 @@ requests
 playwright
 python-dotenv
 motor
+aiohttp
