@@ -35,33 +35,27 @@ def push_ui(tabs_state, is_done=False):
     
     # 1. Print Already Cached Links
     for c in cached_data:
-        msg += f"🎞 <b>{c['quality']}</b><br>"
-        msg += f"└ 🔗 <a href='{c['initial_url']}'>Source</a><br>"
-        msg += f"└ 📥 Bypassed - <code>{c['final_url']}</code><br><br>"
-
+        msg += f"🎞 {c['quality']}\n"
+        msg += f"└ 🔗 [Source]({c['initial_url']})\n"
+        msg += f"└ 📥 Bypassed - {c['final_url']}\n\n"
+    
     # 2. Print Actively Bypassing Links
     for t in tabs_state:
-        msg += f"🎞 <b>{t['quality']}</b><br>"
-        msg += f"└ 🔗 <a href='{t['url']}'>Source</a><br>"
+        msg += f"🎞 {t['quality']}\n"
+        msg += f"└ 🔗 [Source]({t['url']})\n"
         if t['final_url']:
-            msg += f"└ 📥 Bypassed - <code>{t['final_url']}</code><br><br>"
+            msg += f"└ 📥 Bypassed - {t['final_url']}\n\n"
         else:
-            msg += f"└ 🔄 <i>{t['status']}</i><br><br>"
+            msg += f"└ 🔄 {t['status']}\n\n"
             
-    msg += "━━━━━━━━━━━━━━<br>"
+    msg += "━━━━━━━━━━━━━━\n"
     if is_done:
-        msg += "🏁 <b>PROCESS COMPLETED</b>"
-
+        msg += "🏁 PROCESS COMPLETED"
+        
     url = f"https://api.telegram.org/bot{BOT_TOKEN}/editMessageText"
-    payload = {
-        "chat_id": CHAT_ID,
-        "message_id": MESSAGE_ID,
-        "text": msg,
-        "parse_mode": "HTML",
-        "disable_web_page_preview": True
-    }
+    payload = {"chat_id": CHAT_ID, "message_id": MESSAGE_ID, "text": msg, "disable_web_page_preview": True}
     requests.post(url, json=payload)
-
+    
     if is_done:
         for t in tabs_state:
             if t['final_url']:
@@ -70,15 +64,10 @@ def push_ui(tabs_state, is_done=False):
                     {"$set": {"initial_url": t['url'], "final_url": t['final_url']}},
                     upsert=True
                 )
-        
+                
         if LOG_CHANNEL and LOG_CHANNEL.strip():
             url_channel = f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage"
-            payload_channel = {
-                "chat_id": LOG_CHANNEL,
-                "text": msg,
-                "parse_mode": "HTML",
-                "disable_web_page_preview": True
-            }
+            payload_channel = {"chat_id": LOG_CHANNEL, "text": msg, "disable_web_page_preview": True}
             requests.post(url_channel, json=payload_channel)
 
 
