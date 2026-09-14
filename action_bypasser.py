@@ -22,7 +22,7 @@ db_client = MongoClient(MONGO_URI)
 links_collection = db_client['ToonBotDB']['bypassed_links']
 
 def push_ui(tabs_state, is_done=False):
-    """Updates Telegram with live progress and handles DB saving/Channel posting when done."""
+    """Updates Telegram with live HTML progress and handles DB saving/Channel posting when done."""
     if not links_data and not cached_data: return
     
     ref_data = links_data[0] if links_data else cached_data[0]
@@ -30,30 +30,36 @@ def push_ui(tabs_state, is_done=False):
     season = ref_data.get('season', '1')
     episode = int(ref_data.get('episode', '1'))
     
-    # 🌟 NEW FORMATTING 🌟
-    msg = f"🎬 {anime}\n┈┈┈┈┈┈┈┈┈\n📺 Season {season} • Episode {episode:02d}\n\n"
+    # 🌟 HTML FORMATTING 🌟
+    msg = f"🎬 <b>{anime}</b>\n┈┈┈┈┈┈┈┈┈\n📺 Season {season} • Episode {episode:02d}\n\n"
     
     # 1. Print Already Cached Links
     for c in cached_data:
-        msg += f"🎞 {c['quality']}\n"
-        msg += f"└ 🔗 [Source]({c['initial_url']})\n"
-        msg += f"└ 📥 Bypassed - {c['final_url']}\n\n"
+        msg += f"🎞 <b>{c['quality']}</b>\n"
+        msg += f"└ 🔗 <a href='{c['initial_url']}'>Source</a>\n"
+        msg += f"└ 📥 Bypassed - <code>{c['final_url']}</code>\n\n"
     
     # 2. Print Actively Bypassing Links
     for t in tabs_state:
-        msg += f"🎞 {t['quality']}\n"
-        msg += f"└ 🔗 [Source]({t['url']})\n"
+        msg += f"🎞 <b>{t['quality']}</b>\n"
+        msg += f"└ 🔗 <a href='{t['url']}'>Source</a>\n"
         if t['final_url']:
-            msg += f"└ 📥 Bypassed - {t['final_url']}\n\n"
+            msg += f"└ 📥 Bypassed - <code>{t['final_url']}</code>\n\n"
         else:
-            msg += f"└ 🔄 {t['status']}\n\n"
+            msg += f"└ 🔄 <i>{t['status']}</i>\n\n"
             
     msg += "━━━━━━━━━━━━━━\n"
     if is_done:
-        msg += "🏁 PROCESS COMPLETED"
+        msg += "🏁 <b>PROCESS COMPLETED</b>"
         
     url = f"https://api.telegram.org/bot{BOT_TOKEN}/editMessageText"
-    payload = {"chat_id": CHAT_ID, "message_id": MESSAGE_ID, "text": msg, "disable_web_page_preview": True}
+    payload = {
+        "chat_id": CHAT_ID, 
+        "message_id": MESSAGE_ID, 
+        "text": msg, 
+        "parse_mode": "HTML", 
+        "disable_web_page_preview": True
+    }
     requests.post(url, json=payload)
     
     if is_done:
@@ -67,7 +73,12 @@ def push_ui(tabs_state, is_done=False):
                 
         if LOG_CHANNEL and LOG_CHANNEL.strip():
             url_channel = f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage"
-            payload_channel = {"chat_id": LOG_CHANNEL, "text": msg, "disable_web_page_preview": True}
+            payload_channel = {
+                "chat_id": LOG_CHANNEL, 
+                "text": msg, 
+                "parse_mode": "HTML", 
+                "disable_web_page_preview": True
+            }
             requests.post(url_channel, json=payload_channel)
 
 
