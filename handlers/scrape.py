@@ -1,6 +1,7 @@
 import re
 import asyncio
 from pyrogram import Client, filters
+from pyrogram.enums import ParseMode
 from pyrogram.types import Message, CallbackQuery
 from utils.scraper import search_toonworld, get_episodes, get_direct_links
 from utils.state import SEARCH_CACHE, QUERY_CACHE, USER_STATE
@@ -162,20 +163,33 @@ async def execute_scraping_process(client: Client, user_id: int, state: dict, va
                     missing_links.append(link)
 
             if not missing_links:
-                # INSTANT SEND (New Format)
-                msg_text = f"🎬 {anime_name}\n┈┈┈┈┈┈┈┈┈\n📺 Season {season} • Episode {ep_num:02d}\n\n"
+                # 🌟 HTML FORMATTING FOR INSTANT DB CACHE 🌟
+                msg_text = f"🎬 <b>{anime_name}</b>\n┈┈┈┈┈┈┈┈┈\n📺 Season {season} • Episode {ep_num:02d}\n\n"
                 for c in cached_links_list:
-                    msg_text += f"🎞 {c['quality']}\n└ 🔗 [Source]({c['initial_url']})\n└ 📥 Bypassed - `{c['final_url']}`\n\n"
-                msg_text += "━━━━━━━━━━━━━━\n⚡ *(Loaded instantly from Database)*"
+                    msg_text += f"🎞 <b>{c['quality']}</b>\n"
+                    msg_text += f"└ 🔗 <a href='{c['initial_url']}'>Source</a>\n"
+                    msg_text += f"└ 📥 Bypassed - <code>{c['final_url']}</code>\n\n"
+                msg_text += "━━━━━━━━━━━━━━\n⚡ <i>(Loaded instantly from Database)</i>"
                 
-                await client.send_message(user_id, msg_text, disable_web_page_preview=True)
+                await client.send_message(
+                    user_id, 
+                    msg_text, 
+                    parse_mode=ParseMode.HTML, 
+                    disable_web_page_preview=True
+                )
                 if config.LOG_CHANNEL:
-                    await client.send_message(int(config.LOG_CHANNEL), msg_text, disable_web_page_preview=True)
+                    await client.send_message(
+                        int(config.LOG_CHANNEL), 
+                        msg_text, 
+                        parse_mode=ParseMode.HTML, 
+                        disable_web_page_preview=True
+                    )
             else:
                 # TRIGGER GITHUB
                 msg = await client.send_message(
                     user_id, 
-                    f"🎬 {anime_name}\n┈┈┈┈┈┈┈┈┈\n📺 Season {season} • Episode {ep_num:02d}\n\n*(Found {len(cached_links_list)} in DB, {len(missing_links)} need bypassing)*\n⏳ *Booting GitHub Cloud Server...*"
+                    f"🎬 <b>{anime_name}</b>\n┈┈┈┈┈┈┈┈┈\n📺 Season {season} • Episode {ep_num:02d}\n\n<i>(Found {len(cached_links_list)} in DB, {len(missing_links)} need bypassing)</i>\n⏳ <i>Booting GitHub Cloud Server...</i>",
+                    parse_mode=ParseMode.HTML
                 )
                 await trigger_bypass_action(user_id, msg.id, missing_links, cached_links_list)
 
@@ -187,7 +201,7 @@ async def execute_scraping_process(client: Client, user_id: int, state: dict, va
 
     tasks = [process_single_episode(ep) for ep in valid_eps]
     await asyncio.gather(*tasks)
-    await client.send_message(user_id, "🎉 **All requested episodes have been fully processed!**")
+    await client.send_message(user_id, "🎉 <b>All requested episodes have been fully processed!</b>", parse_mode=ParseMode.HTML)
 
 @Client.on_message(filters.text & filters.private)
 async def handle_episode_input(client: Client, message: Message):

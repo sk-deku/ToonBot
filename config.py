@@ -8,7 +8,7 @@ BOT_TOKEN = os.environ.get("BOT_TOKEN", "8138605317:AAHm62fVhJHSKsnPQ-JoiaepxDvj
 # Web Server Port for Koyeb Health Checks
 PORT = int(os.environ.get("PORT", "8080"))
 
-GITHUB_TOKEN = os.environ.get("GITHUB_TOKEN", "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")
+GITHUB_TOKEN = os.environ.get("GITHUB_TOKEN", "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")
 GITHUB_REPO = os.environ.get("GITHUB_REPO", "sk-deku/ToonBot") # e.g., "JohnDoe/ToonBot"
 
 MONGO_URI = os.environ.get("MONGO_URI", "mongodb+srv://sivakumaramutha05:Skesavan7@cluster0.dqvefw3.mongodb.net/?appName=Cluster0") # Your MongoDB Connection String
