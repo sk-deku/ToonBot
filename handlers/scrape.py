@@ -1,7 +1,6 @@
 import re
 import asyncio
 from pyrogram import Client, filters
-from pyrogram.enums import ParseMode
 from pyrogram.types import Message, CallbackQuery
 from utils.scraper import search_toonworld, get_episodes, get_direct_links
 from utils.state import SEARCH_CACHE, QUERY_CACHE, USER_STATE
@@ -20,7 +19,7 @@ async def search_command(client: Client, message: Message):
         await message.reply_text(f"Please provide an anime name.\nUsage: `{message.command[0]} Naruto`")
         return
         
-    mode = message.command[0] # 'scrape' or 'batch'
+    mode = message.command[0]
     query = " ".join(message.command[1:])
     status_msg = await message.reply_text(f"🔍 Searching for **{query}**...")
     
@@ -85,19 +84,11 @@ async def selection_handler(client: Client, query: CallbackQuery):
 # ==========================================
 # 3. EPISODE LISTING / BATCH QUEUING
 # ==========================================
-@Client.on_callback_query(filters.regex(r"^confirm_"))
-async def confirm_handler(client: Client, query: CallbackQuery):
-    user_id = query.from_user.id
-    state = USER_STATE.get(user_id)
-    
-    if not state or state["step"] != "CONFIRM_TITLE":
-        return await query.answer("Invalid session.", show_alert=True)
-        
-    await query.message.edit_text("⏳ Scraping episodes list...")
-    
+async def proceed_to_episodes(client: Client, user_id: int, state: dict, message_obj):
+    """Helper function to fetch episodes after title is confirmed/overwritten."""
     episodes = await get_episodes(state["url"])
     if not episodes:
-        return await query.message.edit_text("❌ Failed to find any episodes on this page.")
+        return await message_obj.reply_text("❌ Failed to find any episodes on this page.")
         
     state["episodes"] = episodes
     mode = state["mode"]
@@ -111,18 +102,44 @@ async def confirm_handler(client: Client, query: CallbackQuery):
         ep_text += "\n✍️ **Send the episode numbers you want to process.**\n*(Example: `1,2,3` or `1-4`)*"
         
         if len(ep_text) > 4000:
-            parts = [ep_text[i:i+4000] for i in range(0, len(ep_text), 4000)]
-            for part in parts:
-                await query.message.reply_text(part)
+            for i in range(0, len(ep_text), 4000):
+                await client.send_message(user_id, ep_text[i:i+4000])
         else:
-            await query.message.edit_text(ep_text)
+            await client.send_message(user_id, ep_text)
             
     elif mode == "batch":
-        # Automatically select all episodes and force "refetch"
-        valid_eps = sorted(list(episodes.keys()))
+        valid_eps = sorted(list(episodes.items()))
+        # Automatically select all episode numbers
+        valid_eps_nums = sorted(list(episodes.keys()))
         USER_STATE.pop(user_id, None)
-        await query.message.edit_text(f"🚀 **BATCH MODE ACTIVATED**\nQueuing all {len(valid_eps)} episodes...")
-        await execute_scraping_process(client, user_id, state, valid_eps, "refetch", query.message)
+        msg = await client.send_message(user_id, f"🚀 **BATCH MODE ACTIVATED**\nQueuing all {len(valid_eps_nums)} episodes...")
+        await execute_scraping_process(client, user_id, state, valid_eps_nums, "refetch", msg)
+
+@Client.on_callback_query(filters.regex(r"^confirm_"))
+async def confirm_handler(client: Client, query: CallbackQuery):
+    user_id = query.from_user.id
+    state = USER_STATE.get(user_id)
+    
+    if not state or state["step"] != "CONFIRM_TITLE":
+        return await query.answer("Invalid session.", show_alert=True)
+        
+    await query.message.edit_text("⏳ Scraping episodes list...")
+    await proceed_to_episodes(client, user_id, state, query.message)
+
+@Client.on_callback_query(filters.regex(r"^overwrite_"))
+async def overwrite_handler(client: Client, query: CallbackQuery):
+    """Handles the Overwrite button click."""
+    user_id = query.from_user.id
+    state = USER_STATE.get(user_id)
+    
+    if not state or state["step"] != "CONFIRM_TITLE":
+        return await query.answer("Invalid session.", show_alert=True)
+        
+    state["step"] = "AWAITING_OVERWRITE"
+    await query.message.edit_text(
+        "✏️ **Overwrite Mode**\n\nPlease send the correct Anime Name and Season separated by a `|` symbol.\n\n"
+        "**Example:** `Naruto Shippuden | 10`"
+    )
 
 # ==========================================
 # 4. PROCESS QUEUE & GITHUB TRIGGER
@@ -163,35 +180,24 @@ async def execute_scraping_process(client: Client, user_id: int, state: dict, va
                     missing_links.append(link)
 
             if not missing_links:
-                # 🌟 HTML FORMATTING FOR INSTANT DB CACHE 🌟
-                msg_text = f"🎬 <b>{anime_name}</b>\n┈┈┈┈┈┈┈┈┈\n📺 Season {season} • Episode {ep_num:02d}\n\n"
+                msg_text = f"🎬 {anime_name}\n┈┈┈┈┈┈┈┈┈\n📺 Season {season} • Episode {ep_num:02d}\n\n"
                 for c in cached_links_list:
-                    msg_text += f"🎞 <b>{c['quality']}</b>\n"
-                    msg_text += f"└ 🔗 <a href='{c['initial_url']}'>Source</a>\n"
-                    msg_text += f"└ 📥 Bypassed - <code>{c['final_url']}</code>\n\n"
-                msg_text += "━━━━━━━━━━━━━━\n⚡ <i>(Loaded instantly from Database)</i>"
+                    msg_text += f"🎞 {c['quality']}\n└ 🔗 [Source]({c['initial_url']})\n└ 📥 Bypassed - `{c['final_url']}`\n\n"
+                msg_text += "━━━━━━━━━━━━━━\n⚡ *(Loaded instantly from Database)*"
                 
-                await client.send_message(
-                    user_id, 
-                    msg_text, 
-                    parse_mode=ParseMode.HTML, 
-                    disable_web_page_preview=True
-                )
+                await client.send_message(user_id, msg_text, disable_web_page_preview=True)
                 if config.LOG_CHANNEL:
-                    await client.send_message(
-                        int(config.LOG_CHANNEL), 
-                        msg_text, 
-                        parse_mode=ParseMode.HTML, 
-                        disable_web_page_preview=True
-                    )
+                    await client.send_message(int(config.LOG_CHANNEL), msg_text, disable_web_page_preview=True)
             else:
-                # TRIGGER GITHUB
                 msg = await client.send_message(
                     user_id, 
-                    f"🎬 <b>{anime_name}</b>\n┈┈┈┈┈┈┈┈┈\n📺 Season {season} • Episode {ep_num:02d}\n\n<i>(Found {len(cached_links_list)} in DB, {len(missing_links)} need bypassing)</i>\n⏳ <i>Booting GitHub Cloud Server...</i>",
-                    parse_mode=ParseMode.HTML
+                    f"🎬 {anime_name}\n┈┈┈┈┈┈┈┈┈\n📺 Season {season} • Episode {ep_num:02d}\n\n*(Found {len(cached_links_list)} in DB, {len(missing_links)} need bypassing)*\n⏳ *Booting GitHub Cloud Server...*"
                 )
-                await trigger_bypass_action(user_id, msg.id, missing_links, cached_links_list)
+                success = await trigger_bypass_action(user_id, msg.id, missing_links, cached_links_list)
+                
+                if not success:
+                    await msg.edit_text("❌ **Failed to trigger GitHub Action.**\nPlease check Koyeb logs for the API Error.")
+                    return
 
                 while True:
                     await asyncio.sleep(8)
@@ -201,52 +207,69 @@ async def execute_scraping_process(client: Client, user_id: int, state: dict, va
 
     tasks = [process_single_episode(ep) for ep in valid_eps]
     await asyncio.gather(*tasks)
-    await client.send_message(user_id, "🎉 <b>All requested episodes have been fully processed!</b>", parse_mode=ParseMode.HTML)
+    await client.send_message(user_id, "🎉 **All requested episodes have been fully processed!**")
 
 @Client.on_message(filters.text & filters.private)
-async def handle_episode_input(client: Client, message: Message):
+async def handle_text_inputs(client: Client, message: Message):
     user_id = message.from_user.id
     state = USER_STATE.get(user_id)
     
-    if not state or state.get("step") != "AWAITING_EPISODES": return 
-        
-    input_text = message.text.strip()
-    ep_indices = set()
+    if not state: return 
     
-    try:
-        for part in input_text.split(","):
-            if "-" in part:
-                start, end = map(int, part.split("-"))
-                ep_indices.update(range(start, end + 1))
-            else:
-                ep_indices.add(int(part))
-    except ValueError:
-        return await message.reply_text("❌ Invalid format. Use `1,2,3` or `1-4`.")
-
-    episodes = state["episodes"]
-    valid_eps = sorted([i for i in ep_indices if i in episodes])
-    
-    if not valid_eps:
-        return await message.reply_text("❌ No valid episodes found matching those numbers.")
-        
-    has_cache = False
-    for ep_num in valid_eps:
-        cached_data = await get_cached_episode(state["anime_name"], state["season"], ep_num)
-        if cached_data:
-            has_cache = True
-            break
+    # --- HANDLE OVERWRITE TEXT INPUT ---
+    if state["step"] == "AWAITING_OVERWRITE":
+        if "|" not in message.text:
+            return await message.reply_text("❌ Invalid format. Please use `Anime Name | Season` (e.g., `Naruto | 1`)")
             
-    if has_cache:
-        state["valid_eps"] = valid_eps
-        state["step"] = "CACHE_DECISION"
-        await message.reply_text(
-            "🔍 **Cached links found!**\nDo you want to Refetch all qualities from scratch, or only fetch the Missing ones?",
-            reply_markup=cache_decision_keyboard()
-        )
-    else:
-        USER_STATE.pop(user_id, None)
-        await message.reply_text(f"🚀 Queuing {len(valid_eps)} episodes...")
-        await execute_scraping_process(client, user_id, state, valid_eps, "missing", message)
+        parts = message.text.split("|")
+        state["anime_name"] = parts[0].strip()
+        state["season"] = parts[1].strip()
+        
+        await message.reply_text(f"✅ Updated to:\n**Anime:** {state['anime_name']}\n**Season:** {state['season']}\n\n⏳ Scraping episodes list...")
+        
+        # Proceed as if they had clicked confirm
+        await proceed_to_episodes(client, user_id, state, message)
+        return
+        
+    # --- HANDLE EPISODE SELECTION TEXT INPUT ---
+    elif state["step"] == "AWAITING_EPISODES":
+        input_text = message.text.strip()
+        ep_indices = set()
+        
+        try:
+            for part in input_text.split(","):
+                if "-" in part:
+                    start, end = map(int, part.split("-"))
+                    ep_indices.update(range(start, end + 1))
+                else:
+                    ep_indices.add(int(part))
+        except ValueError:
+            return await message.reply_text("❌ Invalid format. Use `1,2,3` or `1-4`.")
+
+        episodes = state["episodes"]
+        valid_eps = sorted([i for i in ep_indices if i in episodes])
+        
+        if not valid_eps:
+            return await message.reply_text("❌ No valid episodes found matching those numbers.")
+            
+        has_cache = False
+        for ep_num in valid_eps:
+            cached_data = await get_cached_episode(state["anime_name"], state["season"], ep_num)
+            if cached_data:
+                has_cache = True
+                break
+                
+        if has_cache:
+            state["valid_eps"] = valid_eps
+            state["step"] = "CACHE_DECISION"
+            await message.reply_text(
+                "🔍 **Cached links found!**\nDo you want to Refetch all qualities from scratch, or only fetch the Missing ones?",
+                reply_markup=cache_decision_keyboard()
+            )
+        else:
+            USER_STATE.pop(user_id, None)
+            await message.reply_text(f"🚀 Queuing {len(valid_eps)} episodes...")
+            await execute_scraping_process(client, user_id, state, valid_eps, "missing", message)
 
 @Client.on_callback_query(filters.regex(r"^cache_(refetch|missing)$"))
 async def cache_decision_handler(client: Client, query: CallbackQuery):
