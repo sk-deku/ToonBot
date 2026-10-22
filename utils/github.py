@@ -11,7 +11,7 @@ async def trigger_bypass_action(chat_id: int, message_id: int, missing_links: li
     }
     
     payload = {
-        "ref": "main", # Change to "master" if your github branch is named master
+        "ref": "Master", # Change to "master" if your github branch is named master
         "inputs": {
             "chat_id": str(chat_id),
             "message_id": str(message_id),
