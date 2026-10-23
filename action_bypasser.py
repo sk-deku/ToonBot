@@ -1,8 +1,11 @@
 import os
 import json
 import requests
+import traceback
 from pymongo import MongoClient
 from seleniumbase import SB
+
+print("🚀 Starting Bypasser Script...")
 
 CHAT_ID = os.environ.get("CHAT_ID")
 MESSAGE_ID = os.environ.get("MESSAGE_ID")
@@ -21,8 +24,7 @@ DOMAIN_PREFIX = TARGET_DOMAIN.split('.')[0]
 db_client = MongoClient(MONGO_URI)
 links_collection = db_client['ToonBotDB']['bypassed_links']
 
-def push_ui(tabs_state, is_done=False):
-    """Updates Telegram with live HTML progress and handles DB saving/Channel posting when done."""
+def push_ui(tabs_state, is_done=False, fatal_error=None):
     if not links_data and not cached_data: return
     
     ref_data = links_data[0] if links_data else cached_data[0]
@@ -30,41 +32,36 @@ def push_ui(tabs_state, is_done=False):
     season = ref_data.get('season', '1')
     episode = int(ref_data.get('episode', '1'))
     
-    # 🌟 HTML FORMATTING 🌟
-    msg = f"🎬 <b>{anime}</b>\n┈┈┈┈┈┈┈┈┈\n📺 Season {season} • Episode {episode:02d}\n\n"
+    msg = f"🎬 **Anime:** {anime}\n**Season:** {season}\n**Episode:** {episode:02d}\n\n"
     
-    # 1. Print Already Cached Links
     for c in cached_data:
-        msg += f"🎞 <b>{c['quality']}</b>\n"
-        msg += f"└ 🔗 <a href='{c['initial_url']}'>Source</a>\n"
-        msg += f"└ 📥 Bypassed - <code>{c['final_url']}</code>\n\n"
+        msg += f"📺 **{c['quality']}**\n🔗 `Source:` `{c['initial_url']}`\n📥 `Bypassed:` `{c['final_url']}`\n\n"
     
-    # 2. Print Actively Bypassing Links
     for t in tabs_state:
-        msg += f"🎞 <b>{t['quality']}</b>\n"
-        msg += f"└ 🔗 <a href='{t['url']}'>Source</a>\n"
-        if t['final_url']:
-            msg += f"└ 📥 Bypassed - <code>{t['final_url']}</code>\n\n"
+        msg += f"📺 **{t['quality']}**\n"
+        msg += f"🔗 `Source:` `{t['url']}`\n"
+        if t.get('final_url'):
+            msg += f"📥 `Bypassed:` `{t['final_url']}`\n\n"
         else:
-            msg += f"└ 🔄 <i>{t['status']}</i>\n\n"
+            msg += f"🔄 *{t['status']}*\n\n"
             
-    msg += "━━━━━━━━━━━━━━\n"
+    if fatal_error:
+        msg += f"❌ **FATAL ERROR:**\n`{fatal_error}`\n\n"
+
     if is_done:
-        msg += "🏁 <b>PROCESS COMPLETED</b>"
+        msg += "🏁 **PROCESS COMPLETED**"
         
-    url = f"https://api.telegram.org/bot{BOT_TOKEN}/editMessageText"
-    payload = {
-        "chat_id": CHAT_ID, 
-        "message_id": MESSAGE_ID, 
-        "text": msg, 
-        "parse_mode": "HTML", 
-        "disable_web_page_preview": True
-    }
-    requests.post(url, json=payload)
+    try:
+        requests.post(
+            f"https://api.telegram.org/bot{BOT_TOKEN}/editMessageText", 
+            json={"chat_id": CHAT_ID, "message_id": MESSAGE_ID, "text": msg, "disable_web_page_preview": True},
+            timeout=10
+        )
+    except: pass
     
-    if is_done:
+    if is_done and not fatal_error:
         for t in tabs_state:
-            if t['final_url']:
+            if t.get('final_url'):
                 links_collection.update_one(
                     {"anime": anime, "season": season, "episode": episode, "quality": t['quality']},
                     {"$set": {"initial_url": t['url'], "final_url": t['final_url']}},
@@ -72,14 +69,13 @@ def push_ui(tabs_state, is_done=False):
                 )
                 
         if LOG_CHANNEL and LOG_CHANNEL.strip():
-            url_channel = f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage"
-            payload_channel = {
-                "chat_id": LOG_CHANNEL, 
-                "text": msg, 
-                "parse_mode": "HTML", 
-                "disable_web_page_preview": True
-            }
-            requests.post(url_channel, json=payload_channel)
+            try:
+                requests.post(
+                    f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage", 
+                    json={"chat_id": LOG_CHANNEL, "text": msg, "disable_web_page_preview": True},
+                    timeout=10
+                )
+            except: pass
 
 
 def run_multi_tab_bypass():
@@ -91,10 +87,14 @@ def run_multi_tab_bypass():
         "--disable-extensions"
     )
 
-    with SB(uc=True, headless=False, page_load_strategy="normal", proxy="socks5://127.0.0.1:40000", chromium_arg=custom_args) as sb:
+    # 🛑 EAGER LOAD: Stops waiting for ads to finish loading
+    with SB(uc=True, headless=False, page_load_strategy="eager", proxy="socks5://127.0.0.1:40000", chromium_arg=custom_args) as sb:
+        
+        # 🛑 TIMEOUTS: Kills deadlocked network requests after 15 seconds
+        sb.driver.set_page_load_timeout(15)
+        
         sb.maximize_window()
         sb.execute_cdp_cmd("Emulation.setTimezoneOverride", {"timezoneId": "America/New_York"})
-        
         sb.execute_cdp_cmd("Page.addScriptToEvaluateOnNewDocument", {
             "source": """
                 Object.defineProperty(window, '__vhitBlocked', {get: () => 0, set: () => {}});
@@ -103,14 +103,16 @@ def run_multi_tab_bypass():
         })
         
         tabs_state = []
-        
         for idx, link in enumerate(links_data):
-            if idx == 0:
-                sb.uc_open_with_reconnect(link["url"], reconnect_time=3)
-            else:
-                sb.driver.execute_script(f"window.open('{link['url']}', '_blank');")
-                sb.switch_to_window(len(sb.driver.window_handles)-1)
-                sb.sleep(1)
+            try:
+                if idx == 0:
+                    sb.uc_open_with_reconnect(link["url"], reconnect_time=3)
+                else:
+                    sb.driver.execute_script(f"window.open('{link['url']}', '_blank');")
+                    sb.switch_to_window(len(sb.driver.window_handles)-1)
+                    sb.sleep(1)
+            except Exception as e:
+                print(f"Warning: Timeout opening {link['quality']}")
                 
             tabs_state.append({
                 "quality": link["quality"],
@@ -136,38 +138,32 @@ def run_multi_tab_bypass():
             return ad_closed
 
         # ==========================================
-        # STEP 1: Toonworld Redirect (⚡ ULTRA FAST ⚡)
+        # STEP 1: Toonworld Redirect 
         # ==========================================
         for t in tabs_state:
             sb.driver.switch_to.window(t["handle"])
             t["status"] = "Navigating to Redirector..."
             push_ui(tabs_state)
             
-            # Check immediately if cookies bypassed the redirect logic
-            if DOMAIN_PREFIX in sb.get_current_url():
-                t["status"] = f"✅ Reached {TARGET_DOMAIN}"
-                continue
+            for _ in range(5):
+                try: sb.click('//div[contains(text(), "Manual System")]', timeout=2)
+                except: pass
                 
-            for _ in range(8):
+                try: sb.click('button:contains("Go to Destination")', timeout=2)
+                except: pass
+                
                 if DOMAIN_PREFIX in sb.get_current_url():
                     t["status"] = f"✅ Reached {TARGET_DOMAIN}"
                     break
-                    
-                # is_element_visible is INSTANT (0s timeout). Doesn't delay if missing.
-                if sb.is_element_visible('//div[contains(text(), "Manual System")]'):
-                    try: sb.click('//div[contains(text(), "Manual System")]')
-                    except: pass
-                    sb.sleep(0.5)
-                
-                if sb.is_element_visible('button:contains("Go to Destination")'):
-                    try: sb.click('button:contains("Go to Destination")')
-                    except: pass
-                    
-                sb.sleep(1.5)
-                
+                else:
+                    # Non-blocking JS redirect so it doesn't freeze!
+                    sb.execute_script(f"window.location.href = '{t['url']}';")
+                    sb.sleep(2)
+            
             if DOMAIN_PREFIX not in sb.get_current_url():
                 t["failed"] = True
                 t["status"] = "❌ Failed at Step 1"
+                sb.save_screenshot(f"screenshots/fail_step1_{t['quality']}.png")
 
         push_ui(tabs_state)
 
@@ -336,6 +332,21 @@ def run_multi_tab_bypass():
 
 if __name__ == "__main__":
     if links_data:
-        run_multi_tab_bypass()
+        try:
+            run_multi_tab_bypass()
+        except Exception as e:
+            # 🛑 MASTER ERROR CATCHER: Sends catastrophic failures to Telegram
+            error_trace = traceback.format_exc()
+            print(f"FATAL ERROR:\n{error_trace}")
+            
+            # Save crash screenshot
+            try:
+                import pyscreenshot
+                img = pyscreenshot.grab()
+                img.save("screenshots/fatal_crash.png")
+            except: pass
+            
+            # We don't have tabs_state locally here, so just send a blank one with the error
+            push_ui([], is_done=True, fatal_error=str(e))
     else:
         push_ui([], is_done=True)

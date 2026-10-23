@@ -21,6 +21,7 @@ on:
 jobs:
   bypass:
     runs-on: ubuntu-latest
+    timeout-minutes: 10  # 🛑 PREVENTS 40-MINUTE HANGS
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
@@ -47,6 +48,9 @@ jobs:
           warp-cli --accept-tos connect
           sleep 5
           warp-cli --accept-tos status
+          
+          # 🛑 Verify Proxy is actually working
+          curl --socks5 127.0.0.1:40000 https://cloudflare.com/cdn-cgi/trace || echo "⚠️ Proxy Test Failed"
 
       - name: Install Python Dependencies
         run: |
