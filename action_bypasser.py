@@ -52,7 +52,7 @@ def push_ui(tabs_state, is_done=False, fatal_error=None):
     msg += "━━━━━━━━━━━━━━\n"
 
     if fatal_error:
-        msg += f"❌ **FATAL ERROR:**\n`{fatal_error}`\n\n"
+        msg += f"❌ <b>FATAL ERROR:</b>\n`{fatal_error}`\n\n"
 
     if is_done:
         msg += "🏁 <b>PROCESS COMPLETED</b>"
