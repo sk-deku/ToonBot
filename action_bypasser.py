@@ -60,7 +60,7 @@ def push_ui(tabs_state, is_done=False, fatal_error=None):
     try:
         requests.post(
             f"https://api.telegram.org/bot{BOT_TOKEN}/editMessageText", 
-            json={"chat_id": CHAT_ID, "message_id": MESSAGE_ID, "text": msg, "disable_web_page_preview": True},
+            json={"chat_id": CHAT_ID, "message_id": MESSAGE_ID, "text": msg, "parse_mode": "HTML", "disable_web_page_preview": True},
             timeout=10
         )
     except: pass
@@ -78,7 +78,7 @@ def push_ui(tabs_state, is_done=False, fatal_error=None):
             try:
                 requests.post(
                     f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage", 
-                    json={"chat_id": LOG_CHANNEL, "text": msg, "disable_web_page_preview": True},
+                    json={"chat_id": LOG_CHANNEL, "text": msg, "parse_mode": "HTML", "disable_web_page_preview": True},
                     timeout=10
                 )
             except: pass
