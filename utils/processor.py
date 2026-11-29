@@ -3,7 +3,6 @@ import json
 import os
 import re
 
-# Maps language codes/names -> (Short_Name_For_Filename, Full_Name_For_Caption)
 LANG_MAP = {
     "tam": ("Tam", "Tamil"), "ta": ("Tam", "Tamil"), "tamil": ("Tam", "Tamil"),
     "eng": ("Eng", "English"), "en": ("Eng", "English"), "english": ("Eng", "English"),
@@ -18,7 +17,7 @@ LANG_MAP = {
 }
 
 def parse_file_metadata(filename: str):
-    """Extracts Season (if any), Episode Number, Quality, and Sorting Rank."""
+    """Extracts Season, Episode Number, and Quality hint (for queue sorting only)."""
     clean_name = filename or ""
     
     q_match = re.search(r'(360p|480p|720p|1080p|2160p|4k)', clean_name, re.IGNORECASE)
@@ -56,8 +55,37 @@ def parse_file_metadata(filename: str):
     return season, ep_num, quality, quality_rank
 
 
+def _detect_video_quality(video_streams: list) -> str:
+    """Determines exact quality (480p, 720p, 1080p, etc.) from ffprobe video dimensions."""
+    # Ignore attached cover art images inside MKV files
+    real_videos = [
+        s for s in video_streams
+        if s.get("disposition", {}).get("attached_pic", 0) == 0
+    ]
+    if not real_videos:
+        return "Unknown"
+
+    v = real_videos[0]
+    w = int(v.get("width") or 0)
+    h = int(v.get("height") or 0)
+
+    # Handles 16:9, 4:3 (e.g., 1440x1080), and cropped ultrawide (e.g., 1920x800) accurately
+    if w >= 3800 or h >= 2100:
+        return "2160p"
+    elif w >= 1900 or h >= 1000:
+        return "1080p"
+    elif w >= 1200 or h >= 700:
+        return "720p"
+    elif w >= 800 or h >= 450:
+        return "480p"
+    elif w >= 600 or h >= 340:
+        return "360p"
+    elif h > 0:
+        return f"{h}p"
+    return "Unknown"
+
+
 def _detect_language(stream: dict):
-    """Returns (short_name, full_name) from ffprobe stream tags."""
     tags = stream.get("tags", {})
     lang = tags.get("language", "").lower().strip()
     title = tags.get("title", "").lower().strip()
@@ -76,7 +104,6 @@ def _detect_language(stream: dict):
 
 
 def _is_english_sub(stream: dict) -> bool:
-    """Checks if a subtitle stream is English."""
     tags = stream.get("tags", {})
     lang = tags.get("language", "").lower().strip()
     title = tags.get("title", "").lower().strip()
@@ -88,13 +115,13 @@ def _is_english_sub(stream: dict) -> bool:
     return False
 
 
-async def analyze_and_remux(input_path: str, output_dir: str, anime_name: str, season: int, episode: int, quality: str):
+async def analyze_and_remux(input_path: str, output_dir: str, anime_name: str, season: int, episode: int, fallback_quality: str = "Unknown"):
     """
-    1. Runs ffprobe to inspect audio & subtitle tracks.
-    2. Moves Tamil audio to first & default.
-    3. Keeps ONLY English subtitles (removes all others).
-    4. Builds filename with ESub if English sub exists.
-    5. Returns (output_path, final_filename, full_audios_str, sub_str).
+    1. Runs ffprobe to inspect video resolution, audio tracks, and subtitle tracks.
+    2. Extracts true quality from video metadata.
+    3. Moves Tamil audio to first & default.
+    4. Keeps ONLY English subtitles (removes all others).
+    5. Returns (output_path, final_filename, full_audios_str, sub_str, quality).
     """
     probe_cmd = [
         "ffprobe", "-v", "quiet",
@@ -106,17 +133,28 @@ async def analyze_and_remux(input_path: str, output_dir: str, anime_name: str, s
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE
     )
-    stdout, _ = await proc.communicate()
+
+    try:
+        stdout, _ = await proc.communicate()
+    except asyncio.CancelledError:
+        proc.kill()
+        await proc.wait()
+        raise
 
     streams = []
     if proc.returncode == 0 and stdout:
         info = json.loads(stdout.decode("utf-8", errors="ignore"))
         streams = info.get("streams", [])
 
+    video_streams = [s for s in streams if s.get("codec_type") == "video"]
     audio_streams = [s for s in streams if s.get("codec_type") == "audio"]
     sub_streams = [s for s in streams if s.get("codec_type") == "subtitle"]
 
-    # 1. Process Audio Tracks (Tamil First)
+    # 1. Detect true Video Quality from ffprobe
+    detected_quality = _detect_video_quality(video_streams)
+    quality = detected_quality if detected_quality != "Unknown" else fallback_quality
+
+    # 2. Process Audio Tracks (Tamil First)
     tamil_streams = []
     other_streams = []
 
@@ -144,7 +182,6 @@ async def analyze_and_remux(input_path: str, output_dir: str, anime_name: str, s
         unique_short = ["Audio"]
         unique_full = ["Unknown"]
 
-    # Filename audio tag
     if len(unique_short) == 1 and unique_short[0] == "Tam":
         audio_tag = "Tamil"
     elif 1 <= len(unique_short) <= 3:
@@ -154,16 +191,15 @@ async def analyze_and_remux(input_path: str, output_dir: str, anime_name: str, s
     else:
         audio_tag = "Unknown"
 
-    # Full audio list for caption
     full_audios_str = ", ".join(unique_full) if unique_full else "None"
 
-    # 2. Filter Subtitles (Keep ONLY English)
+    # 3. Filter Subtitles (Keep ONLY English)
     eng_sub_streams = [s for s in sub_streams if _is_english_sub(s)]
     has_esub = len(eng_sub_streams) > 0
     sub_str = "Eng" if has_esub else "None"
     esub_tag = " ESub" if has_esub else ""
 
-    # 3. Build Final Filename
+    # 4. Build Final Filename using ffprobe-detected quality
     safe_anime = re.sub(r'[\\/*?:"<>|]', '', anime_name).strip()
     season_str = f"{int(season):02d}"
     ep_str = f"{int(episode):02d}"
@@ -172,14 +208,13 @@ async def analyze_and_remux(input_path: str, output_dir: str, anime_name: str, s
     final_filename = f"@AnimeFireTamil [S{season_str} - E{ep_str}] {safe_anime} {q_str} {audio_tag}{esub_tag}.mkv"
     output_path = os.path.join(output_dir, final_filename)
 
-    # 4. Remux with ffmpeg (-c copy = fast, lossless)
+    # 5. Remux with ffmpeg (-c copy)
     ffmpeg_cmd = ["ffmpeg", "-y", "-i", input_path]
     ffmpeg_cmd.extend(["-map", "0:v?"])
 
     for a_stream in reordered_audio:
         ffmpeg_cmd.extend(["-map", f"0:{a_stream['index']}"])
 
-    # Map ONLY English subtitle streams (drops all other languages)
     for s_stream in eng_sub_streams:
         ffmpeg_cmd.extend(["-map", f"0:{s_stream['index']}"])
 
@@ -198,9 +233,15 @@ async def analyze_and_remux(input_path: str, output_dir: str, anime_name: str, s
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE
     )
-    _, stderr = await remux_proc.communicate()
+
+    try:
+        _, stderr = await remux_proc.communicate()
+    except asyncio.CancelledError:
+        remux_proc.kill()
+        await remux_proc.wait()
+        raise
 
     if remux_proc.returncode != 0 or not os.path.exists(output_path):
         raise RuntimeError(f"FFmpeg failed: {stderr.decode('utf-8', errors='ignore')[-300:]}")
 
-    return output_path, final_filename, full_audios_str, sub_str
+    return output_path, final_filename, full_audios_str, sub_str, quality

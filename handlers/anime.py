@@ -5,7 +5,7 @@ import time
 from pyrogram import Client, filters
 from pyrogram.types import Message
 import config
-from utils.state import USER_STATE
+from utils.state import USER_STATE, ACTIVE_TASKS, register_task
 from utils.processor import parse_file_metadata, analyze_and_remux
 from utils.db import save_user_thumb, get_user_thumb
 
@@ -17,9 +17,45 @@ os.makedirs(THUMB_DIR, exist_ok=True)
 DEBOUNCE_TASKS = {}
 
 
+@Client.on_message(filters.command("clearall") & filters.private)
+async def clearall_command(client: Client, message: Message):
+    """Clears all pending queues/states and cancels currently running processing."""
+    user_id = message.from_user.id
+
+    # 1. Clear user state (anime files list, scrape state, overwrite state, etc.)
+    USER_STATE.pop(user_id, None)
+
+    # 2. Cancel debounce counter task if any
+    if user_id in DEBOUNCE_TASKS:
+        DEBOUNCE_TASKS.pop(user_id).cancel()
+
+    # 3. Cancel all active processing tasks (downloads, ffmpeg, uploads, scrape queues)
+    tasks = list(ACTIVE_TASKS.get(user_id, set()))
+    cancelled_count = 0
+    for task in tasks:
+        if not task.done():
+            task.cancel()
+            cancelled_count += 1
+
+    if tasks:
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+    # 4. Clean up any leftover temp files for this user in downloads/
+    for fname in os.listdir(DOWNLOAD_DIR):
+        if fname.startswith(f"raw_{user_id}_"):
+            try:
+                os.remove(os.path.join(DOWNLOAD_DIR, fname))
+            except Exception:
+                pass
+
+    if cancelled_count > 0:
+        await message.reply_text("🛑 **Queue cleared & active processing cancelled!**")
+    else:
+        await message.reply_text("🧹 **Queue cleared!** Ready for new commands.")
+
+
 @Client.on_message(filters.command(["thumbnail", "thumnail"]) & filters.private)
 async def thumbnail_command(client: Client, message: Message):
-    """Asks user for an image to set as the upload thumbnail."""
     USER_STATE[message.from_user.id] = {"step": "AWAITING_THUMBNAIL"}
     await message.reply_text("🖼 **Send an image** to set it as the thumbnail for renamed files.")
 
@@ -71,7 +107,6 @@ async def handle_anime_media(client: Client, message: Message):
     if not state:
         return
 
-    # 1. Handle Thumbnail Image Upload
     if state.get("step") == "AWAITING_THUMBNAIL":
         is_image_doc = (
             message.document
@@ -91,7 +126,6 @@ async def handle_anime_media(client: Client, message: Message):
         await message.reply_text("✅ **Thumbnail saved successfully!** It will be attached to all renamed uploads.")
         return
 
-    # 2. Handle Forwarded Anime Video Files
     if state.get("step") != "COLLECTING_ANIME_FILES":
         return
 
@@ -141,6 +175,119 @@ async def handle_anime_media(client: Client, message: Message):
     DEBOUNCE_TASKS[user_id] = asyncio.create_task(update_counter())
 
 
+async def _run_anime_queue(client: Client, user_id: int, message: Message, anime_name: str, files: list):
+    total = len(files)
+    target_channel = int(config.FILE_STORE_CHANNEL) if config.FILE_STORE_CHANNEL else user_id
+
+    thumb_path = os.path.join(THUMB_DIR, f"thumb_{user_id}.jpg")
+    if not os.path.exists(thumb_path):
+        thumb_file_id = await get_user_thumb(user_id)
+        if thumb_file_id:
+            try:
+                await client.download_media(thumb_file_id, file_name=thumb_path)
+            except Exception:
+                thumb_path = None
+        else:
+            thumb_path = None
+
+    status_msg = await message.reply_text(f"🚀 **Processing {total} files** for `{anime_name}`...")
+
+    try:
+        for idx, item in enumerate(files, 1):
+            ep_num = item["ep_num"]
+            season = item["season"]
+            quality = item["quality"]
+            orig_msg = item["message"]
+
+            temp_input = os.path.join(DOWNLOAD_DIR, f"raw_{user_id}_{idx}_{item['orig_name']}")
+            output_path = None
+
+            try:
+                last_edit = [0.0]
+
+                async def progress_cb(current, total_bytes, action_label):
+                    now = time.time()
+                    if now - last_edit[0] >= 5 or current == total_bytes:
+                        last_edit[0] = now
+                        pct = (current / total_bytes) * 100 if total_bytes else 0
+                        try:
+                            await status_msg.edit_text(
+                                f"⚙️ **[{idx}/{total}] {anime_name}**\n"
+                                f"📺 Season {season} • Episode {ep_num:02d} ({quality})\n"
+                                f"{action_label}: `{pct:.1f}%`"
+                            )
+                        except Exception:
+                            pass
+
+                # 1. Download
+                await status_msg.edit_text(
+                    f"⬇️ **[{idx}/{total}] Downloading...**\n"
+                    f"📺 Season {season} • Episode {ep_num:02d} ({quality})"
+                )
+                downloaded_path = await client.download_media(
+                    orig_msg,
+                    file_name=temp_input,
+                    progress=progress_cb,
+                    progress_args=("⬇️ Downloading",)
+                )
+
+                # 2. FFprobe + FFmpeg Remux
+                await status_msg.edit_text(
+                    f"🎛 **[{idx}/{total}] Analyzing & Remuxing...**\n"
+                    f"📺 Season {season} • Episode {ep_num:02d}"
+                )
+                output_path, final_filename, full_audios, sub_status, quality = await analyze_and_remux(
+                    downloaded_path, DOWNLOAD_DIR, anime_name, season, ep_num, fallback_quality=quality
+                )
+
+                if downloaded_path and os.path.exists(downloaded_path):
+                    os.remove(downloaded_path)
+
+                # 3. Upload
+                q_display = quality if quality != "Unknown" else "HD"
+                caption = (
+                    f"{anime_name}\n"
+                    f"Season {int(season)} Episode {int(ep_num)} {q_display}\n"
+                    f"Audios - {full_audios}\n"
+                    f"Sub - {sub_status}"
+                )
+
+                send_kwargs = {
+                    "chat_id": target_channel,
+                    "document": output_path,
+                    "file_name": final_filename,
+                    "caption": caption,
+                    "force_document": True,
+                    "progress": progress_cb,
+                    "progress_args": ("⬆️ Uploading",)
+                }
+                if thumb_path and os.path.exists(thumb_path):
+                    send_kwargs["thumb"] = thumb_path
+
+                await client.send_document(**send_kwargs)
+
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:
+                await message.reply_text(
+                    f"❌ **Failed [{idx}/{total}]** (S{season:02d}E{ep_num:02d} {quality}):\n`{str(e)}`"
+                )
+            finally:
+                if os.path.exists(temp_input):
+                    os.remove(temp_input)
+                if output_path and os.path.exists(output_path):
+                    os.remove(output_path)
+
+        await status_msg.edit_text(f"🎉 **Completed!** All {total} files for `{anime_name}` have been processed and uploaded.")
+
+    except asyncio.CancelledError:
+        try:
+            await status_msg.edit_text(f"🛑 **Cancelled!** Stopped processing `{anime_name}`.")
+        except Exception:
+            pass
+        raise
+
+
 @Client.on_message(filters.command("done") & filters.private)
 async def done_anime_command(client: Client, message: Message):
     user_id = message.from_user.id
@@ -159,108 +306,10 @@ async def done_anime_command(client: Client, message: Message):
     if user_id in DEBOUNCE_TASKS:
         DEBOUNCE_TASKS.pop(user_id).cancel()
 
-    # Sort strictly by Episode (1, 2, 3...) then Quality (480p -> 720p -> 1080p)
     files.sort(key=lambda x: (x["ep_num"], x["q_rank"]))
 
-    anime_name = state["anime_name"]
-    total = len(files)
-    target_channel = int(config.FILE_STORE_CHANNEL) if config.FILE_STORE_CHANNEL else user_id
-
-    # Restore thumbnail from MongoDB if Koyeb container restarted and wiped local disk
-    thumb_path = os.path.join(THUMB_DIR, f"thumb_{user_id}.jpg")
-    if not os.path.exists(thumb_path):
-        thumb_file_id = await get_user_thumb(user_id)
-        if thumb_file_id:
-            try:
-                await client.download_media(thumb_file_id, file_name=thumb_path)
-            except Exception:
-                thumb_path = None
-        else:
-            thumb_path = None
-
-    status_msg = await message.reply_text(f"🚀 **Processing {total} files** for `{anime_name}`...")
-
-    for idx, item in enumerate(files, 1):
-        ep_num = item["ep_num"]
-        season = item["season"]
-        quality = item["quality"]
-        orig_msg = item["message"]
-
-        temp_input = os.path.join(DOWNLOAD_DIR, f"raw_{user_id}_{idx}_{item['orig_name']}")
-        output_path = None
-
-        try:
-            last_edit = [0.0]
-
-            async def progress_cb(current, total_bytes, action_label):
-                now = time.time()
-                if now - last_edit[0] >= 5 or current == total_bytes:
-                    last_edit[0] = now
-                    pct = (current / total_bytes) * 100 if total_bytes else 0
-                    try:
-                        await status_msg.edit_text(
-                            f"⚙️ **[{idx}/{total}] {anime_name}**\n"
-                            f"📺 Season {season} • Episode {ep_num:02d} ({quality})\n"
-                            f"{action_label}: `{pct:.1f}%`"
-                        )
-                    except Exception:
-                        pass
-
-            # 1. Download
-            await status_msg.edit_text(
-                f"⬇️ **[{idx}/{total}] Downloading...**\n"
-                f"📺 Season {season} • Episode {ep_num:02d} ({quality})"
-            )
-            downloaded_path = await client.download_media(
-                orig_msg,
-                file_name=temp_input,
-                progress=progress_cb,
-                progress_args=("⬇️ Downloading",)
-            )
-
-            # 2. FFprobe + FFmpeg Remux (Tamil default + English-only Subtitles)
-            await status_msg.edit_text(
-                f"🎛 **[{idx}/{total}] Analyzing & Remuxing...**\n"
-                f"📺 Season {season} • Episode {ep_num:02d} ({quality})"
-            )
-            output_path, final_filename, full_audios, sub_status = await analyze_and_remux(
-                downloaded_path, DOWNLOAD_DIR, anime_name, season, ep_num, quality
-            )
-
-            if downloaded_path and os.path.exists(downloaded_path):
-                os.remove(downloaded_path)
-
-            # 3. Upload with exact caption format & thumbnail
-            q_display = quality if quality != "Unknown" else "HD"
-            caption = (
-                f"{anime_name}\n"
-                f"Season {int(season)} Episode {int(ep_num)} {q_display}\n"
-                f"Audios - {full_audios}\n"
-                f"Sub - {sub_status}"
-            )
-
-            send_kwargs = {
-                "chat_id": target_channel,
-                "document": output_path,
-                "file_name": final_filename,
-                "caption": caption,
-                "force_document": True,
-                "progress": progress_cb,
-                "progress_args": ("⬆️ Uploading",)
-            }
-            if thumb_path and os.path.exists(thumb_path):
-                send_kwargs["thumb"] = thumb_path
-
-            await client.send_document(**send_kwargs)
-
-        except Exception as e:
-            await message.reply_text(
-                f"❌ **Failed [{idx}/{total}]** (S{season:02d}E{ep_num:02d} {quality}):\n`{str(e)}`"
-            )
-        finally:
-            if os.path.exists(temp_input):
-                os.remove(temp_input)
-            if output_path and os.path.exists(output_path):
-                os.remove(output_path)
-
-    await status_msg.edit_text(f"🎉 **Completed!** All {total} files for `{anime_name}` have been processed and uploaded.")
+    # Start as a tracked background task so /clearall can cancel it anytime
+    task = asyncio.create_task(
+        _run_anime_queue(client, user_id, message, state["anime_name"], files)
+    )
+    register_task(user_id, task)
