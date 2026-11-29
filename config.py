@@ -13,3 +13,4 @@ GITHUB_REPO = os.environ.get("GITHUB_REPO", "sk-deku/ToonBot") # e.g., "JohnDoe/
 
 MONGO_URI = os.environ.get("MONGO_URI", "mongodb+srv://sivakumaramutha05:Skesavan7@cluster0.dqvefw3.mongodb.net/?appName=Cluster0") # Your MongoDB Connection String
 LOG_CHANNEL = os.environ.get("LOG_CHANNEL", "-1002534246826") # e.g., "-100123456789"
+FILE_STORE_CHANNEL = os.environ.get("FILE_STORE_CHANNEL", LOG_CHANNEL)

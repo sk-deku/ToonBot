@@ -209,7 +209,7 @@ async def execute_scraping_process(client: Client, user_id: int, state: dict, va
     await asyncio.gather(*tasks)
     await client.send_message(user_id, "🎉 **All requested episodes have been fully processed!**")
 
-@Client.on_message(filters.text & filters.private)
+@Client.on_message(filters.text & filters.private & ~filters.regex(r"^/"))
 async def handle_text_inputs(client: Client, message: Message):
     user_id = message.from_user.id
     state = USER_STATE.get(user_id)
