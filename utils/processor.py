@@ -3,24 +3,24 @@ import json
 import os
 import re
 
+# Maps language codes/names -> (Short_Name_For_Filename, Full_Name_For_Caption)
 LANG_MAP = {
-    "tam": "Tam", "ta": "Tam", "tamil": "Tam",
-    "eng": "Eng", "en": "Eng", "english": "Eng",
-    "hin": "Hin", "hi": "Hin", "hindi": "Hin",
-    "jpn": "Jap", "ja": "Jap", "jap": "Jap", "japanese": "Jap",
-    "mal": "Mal", "ml": "Mal", "malayalam": "Mal",
-    "tel": "Tel", "te": "Tel", "telugu": "Tel",
-    "kan": "Kan", "kn": "Kan", "kannada": "Kan",
-    "kor": "Kor", "ko": "Kor", "korean": "Kor",
-    "ben": "Ben", "bn": "Ben", "bengali": "Ben",
-    "mar": "Mar", "mr": "Mar", "marathi": "Mar",
+    "tam": ("Tam", "Tamil"), "ta": ("Tam", "Tamil"), "tamil": ("Tam", "Tamil"),
+    "eng": ("Eng", "English"), "en": ("Eng", "English"), "english": ("Eng", "English"),
+    "hin": ("Hin", "Hindi"), "hi": ("Hin", "Hindi"), "hindi": ("Hin", "Hindi"),
+    "jpn": ("Jap", "Japanese"), "ja": ("Jap", "Japanese"), "jap": ("Jap", "Japanese"), "japanese": ("Jap", "Japanese"),
+    "mal": ("Mal", "Malayalam"), "ml": ("Mal", "Malayalam"), "malayalam": ("Mal", "Malayalam"),
+    "tel": ("Tel", "Telugu"), "te": ("Tel", "Telugu"), "telugu": ("Tel", "Telugu"),
+    "kan": ("Kan", "Kannada"), "kn": ("Kan", "Kannada"), "kannada": ("Kan", "Kannada"),
+    "kor": ("Kor", "Korean"), "ko": ("Kor", "Korean"), "korean": ("Kor", "Korean"),
+    "ben": ("Ben", "Bengali"), "bn": ("Ben", "Bengali"), "bengali": ("Ben", "Bengali"),
+    "mar": ("Mar", "Marathi"), "mr": ("Mar", "Marathi"), "marathi": ("Mar", "Marathi"),
 }
 
 def parse_file_metadata(filename: str):
     """Extracts Season (if any), Episode Number, Quality, and Sorting Rank."""
     clean_name = filename or ""
     
-    # 1. Extract Quality
     q_match = re.search(r'(360p|480p|720p|1080p|2160p|4k)', clean_name, re.IGNORECASE)
     quality = q_match.group(1).lower() if q_match else "Unknown"
     if quality == "4k":
@@ -29,16 +29,14 @@ def parse_file_metadata(filename: str):
     rank_map = {"480p": 1, "720p": 2, "1080p": 3}
     quality_rank = rank_map.get(quality, 4)
 
-    # 2. Extract Season (if present in filename)
     s_match = re.search(r'(?:S|Season)\s*0*(\d+)', clean_name, re.IGNORECASE)
     season = int(s_match.group(1)) if s_match else None
 
-    # 3. Extract Episode Number
     ep_num = None
     ep_patterns = [
-        r'S\d+\s*[-_.]?\s*E0*(\d+)',          # S01E05, S01 - E05
-        r'\d+x0*(\d+)',                       # 1x05
-        r'(?:Episode|Ep|E)\s*[-_.]?\s*0*(\d+)' # Ep 05, E05
+        r'S\d+\s*[-_.]?\s*E0*(\d+)',
+        r'\d+x0*(\d+)',
+        r'(?:Episode|Ep|E)\s*[-_.]?\s*0*(\d+)'
     ]
     for pat in ep_patterns:
         m = re.search(pat, clean_name, re.IGNORECASE)
@@ -46,7 +44,6 @@ def parse_file_metadata(filename: str):
             ep_num = int(m.group(1))
             break
 
-    # Fallback: standalone number that isn't resolution/codec/year
     if ep_num is None:
         nums = re.findall(r'(?:^|[\s\-_.\[])0*(\d{1,3})(?:$|[\s\-_.\]])', clean_name)
         ignored = {360, 480, 720, 1080, 2160, 264, 265, 10}
@@ -59,8 +56,8 @@ def parse_file_metadata(filename: str):
     return season, ep_num, quality, quality_rank
 
 
-def _detect_language_name(stream: dict) -> str:
-    """Identifies clean language label from ffprobe stream tags."""
+def _detect_language(stream: dict):
+    """Returns (short_name, full_name) from ffprobe stream tags."""
     tags = stream.get("tags", {})
     lang = tags.get("language", "").lower().strip()
     title = tags.get("title", "").lower().strip()
@@ -73,16 +70,31 @@ def _detect_language_name(stream: dict) -> str:
             return mapped
 
     if lang and lang != "und":
-        return lang[:3].capitalize()
-    return "Und"
+        cap = lang.capitalize()
+        return (cap[:3], cap)
+    return ("Und", "Unknown")
+
+
+def _is_english_sub(stream: dict) -> bool:
+    """Checks if a subtitle stream is English."""
+    tags = stream.get("tags", {})
+    lang = tags.get("language", "").lower().strip()
+    title = tags.get("title", "").lower().strip()
+
+    if lang in ("eng", "en", "english"):
+        return True
+    if re.search(r'\b(eng|english)\b', title):
+        return True
+    return False
 
 
 async def analyze_and_remux(input_path: str, output_dir: str, anime_name: str, season: int, episode: int, quality: str):
     """
-    1. Runs ffprobe to inspect audio tracks.
-    2. Finds Tamil track and puts it first + default.
-    3. Builds audio tag (Tamil / Tam | Eng | Hin / Multi).
-    4. Remuxes via ffmpeg (-c copy) to the final MKV filename.
+    1. Runs ffprobe to inspect audio & subtitle tracks.
+    2. Moves Tamil audio to first & default.
+    3. Keeps ONLY English subtitles (removes all others).
+    4. Builds filename with ESub if English sub exists.
+    5. Returns (output_path, final_filename, full_audios_str, sub_str).
     """
     probe_cmd = [
         "ffprobe", "-v", "quiet",
@@ -96,64 +108,84 @@ async def analyze_and_remux(input_path: str, output_dir: str, anime_name: str, s
     )
     stdout, _ = await proc.communicate()
 
-    audio_streams = []
+    streams = []
     if proc.returncode == 0 and stdout:
         info = json.loads(stdout.decode("utf-8", errors="ignore"))
-        audio_streams = [s for s in info.get("streams", []) if s.get("codec_type") == "audio"]
+        streams = info.get("streams", [])
 
-    # Map languages and locate Tamil stream
-    detected_langs = []
+    audio_streams = [s for s in streams if s.get("codec_type") == "audio"]
+    sub_streams = [s for s in streams if s.get("codec_type") == "subtitle"]
+
+    # 1. Process Audio Tracks (Tamil First)
     tamil_streams = []
     other_streams = []
 
     for s in audio_streams:
-        lang_label = _detect_language_name(s)
-        detected_langs.append(lang_label)
-        if lang_label == "Tam":
+        short_l, _ = _detect_language(s)
+        if short_l == "Tam":
             tamil_streams.append(s)
         else:
             other_streams.append(s)
 
-    # Reorder so Tamil audio is first
     reordered_audio = tamil_streams + other_streams
-    reordered_langs = (["Tam"] * len(tamil_streams)) + [
-        _detect_language_name(s) for s in other_streams
-    ]
 
-    # Deduplicate language labels while preserving order (Tamil stays first)
-    unique_langs = list(dict.fromkeys([l for l in reordered_langs if l != "Und"]))
-    if not unique_langs and reordered_langs:
-        unique_langs = ["Audio"]
+    short_langs = []
+    full_langs = []
+    for s in reordered_audio:
+        short_l, full_l = _detect_language(s)
+        if short_l != "Und":
+            short_langs.append(short_l)
+            full_langs.append(full_l)
 
-    if len(unique_langs) == 1 and unique_langs[0] == "Tam":
+    unique_short = list(dict.fromkeys(short_langs))
+    unique_full = list(dict.fromkeys(full_langs))
+
+    if not unique_short and reordered_audio:
+        unique_short = ["Audio"]
+        unique_full = ["Unknown"]
+
+    # Filename audio tag
+    if len(unique_short) == 1 and unique_short[0] == "Tam":
         audio_tag = "Tamil"
-    elif 1 <= len(unique_langs) <= 3:
-        audio_tag = " | ".join(unique_langs)
-    elif len(unique_langs) > 3:
+    elif 1 <= len(unique_short) <= 3:
+        audio_tag = " | ".join(unique_short)
+    elif len(unique_short) > 3:
         audio_tag = "Multi"
     else:
         audio_tag = "Unknown"
 
-    # Build final filename: @AnimeFireTamil [S{season} - E{episode}] {anime name} 480p Multi.mkv
+    # Full audio list for caption
+    full_audios_str = ", ".join(unique_full) if unique_full else "None"
+
+    # 2. Filter Subtitles (Keep ONLY English)
+    eng_sub_streams = [s for s in sub_streams if _is_english_sub(s)]
+    has_esub = len(eng_sub_streams) > 0
+    sub_str = "Eng" if has_esub else "None"
+    esub_tag = " ESub" if has_esub else ""
+
+    # 3. Build Final Filename
     safe_anime = re.sub(r'[\\/*?:"<>|]', '', anime_name).strip()
     season_str = f"{int(season):02d}"
     ep_str = f"{int(episode):02d}"
     q_str = quality if quality != "Unknown" else "HD"
 
-    final_filename = f"@AnimeFireTamil [S{season_str} - E{ep_str}] {safe_anime} {q_str} {audio_tag}.mkv"
+    final_filename = f"@AnimeFireTamil [S{season_str} - E{ep_str}] {safe_anime} {q_str} {audio_tag}{esub_tag}.mkv"
     output_path = os.path.join(output_dir, final_filename)
 
-    # Remux with ffmpeg (-c copy = instant, lossless, low RAM)
+    # 4. Remux with ffmpeg (-c copy = fast, lossless)
     ffmpeg_cmd = ["ffmpeg", "-y", "-i", input_path]
     ffmpeg_cmd.extend(["-map", "0:v?"])
 
     for a_stream in reordered_audio:
         ffmpeg_cmd.extend(["-map", f"0:{a_stream['index']}"])
 
-    ffmpeg_cmd.extend(["-map", "0:s?", "-map", "0:t?"])
+    # Map ONLY English subtitle streams (drops all other languages)
+    for s_stream in eng_sub_streams:
+        ffmpeg_cmd.extend(["-map", f"0:{s_stream['index']}"])
+
+    ffmpeg_cmd.extend(["-map", "0:t?"])
     ffmpeg_cmd.extend(["-c", "copy"])
 
-    # Set Tamil (index 0) as default, clear default flag on all other audio streams
     if tamil_streams:
         ffmpeg_cmd.extend(["-disposition:a:0", "default"])
         for i in range(1, len(reordered_audio)):
@@ -171,4 +203,4 @@ async def analyze_and_remux(input_path: str, output_dir: str, anime_name: str, s
     if remux_proc.returncode != 0 or not os.path.exists(output_path):
         raise RuntimeError(f"FFmpeg failed: {stderr.decode('utf-8', errors='ignore')[-300:]}")
 
-    return output_path, final_filename, audio_tag
+    return output_path, final_filename, full_audios_str, sub_str
