@@ -88,11 +88,10 @@ async def anime_command(client: Client, message: Message):
         "anime_name": anime_name,
         "season_override": season_override,
         "files": [],
-        "status_msg_id": None,
-        "seq_counter": 1
+        "status_msg_id": None
     }
 
-    s_info = f"Season {season_override:02d}" if season_override else "Auto-detect (or S01)"
+    s_info = f"Season {season_override:02d}" if season_override is not None else "Extract from File Name / Caption"
     await message.reply_text(
         f"🎬 **Anime Set:** `{anime_name}`\n"
         f"📺 **Season:** `{s_info}`\n\n"
@@ -133,22 +132,41 @@ async def handle_anime_media(client: Client, message: Message):
     if not media:
         return
 
-    file_name = media.file_name or (message.caption.splitlines()[0] if message.caption else f"video_{message.id}.mkv")
+    raw_file_name = media.file_name or ""
+    caption_text = message.caption or ""
+    display_name = raw_file_name or (caption_text.splitlines()[0] if caption_text else f"video_{message.id}.mkv")
+
     mime = getattr(media, "mime_type", "") or ""
-    if message.document and not (mime.startswith("video/") or file_name.lower().endswith((".mkv", ".mp4", ".avi", ".webm"))):
+    if message.document and not (mime.startswith("video/") or display_name.lower().endswith((".mkv", ".mp4", ".avi", ".webm"))):
         return
 
-    season, ep_num, quality, q_rank = parse_file_metadata(file_name)
+    # 1. Try extracting from File Name first
+    s_fn, ep_fn, q_fn, rank_fn = parse_file_metadata(raw_file_name)
 
-    if ep_num is None:
-        ep_num = state["seq_counter"]
-        state["seq_counter"] += 1
+    # 2. Fallback to Caption for any missing field
+    s_cap, ep_cap, q_cap, rank_cap = parse_file_metadata(caption_text)
 
-    final_season = state["season_override"] if state["season_override"] is not None else (season or 1)
+    ep_num = ep_fn if ep_fn is not None else ep_cap
+    parsed_season = s_fn if s_fn is not None else s_cap
+    final_season = state["season_override"] if state["season_override"] is not None else parsed_season
+
+    if q_fn != "Unknown":
+        quality, q_rank = q_fn, rank_fn
+    else:
+        quality, q_rank = q_cap, rank_cap
+
+    # Extra sorting hint if quality wasn't in filename or caption (for Telegram video messages)
+    if quality == "Unknown" and message.video and message.video.height:
+        vh = message.video.height
+        if vh >= 2100: q_rank = 4
+        elif vh >= 1000: q_rank = 3
+        elif vh >= 700: q_rank = 2
+        elif vh >= 450: q_rank = 1
+        elif vh >= 340: q_rank = 0
 
     state["files"].append({
         "message": message,
-        "orig_name": file_name,
+        "orig_name": display_name,
         "season": final_season,
         "ep_num": ep_num,
         "quality": quality,
@@ -198,6 +216,19 @@ async def _run_anime_queue(client: Client, user_id: int, message: Message, anime
             season = item["season"]
             quality = item["quality"]
             orig_msg = item["message"]
+
+            # Stop processing this file if Season or Episode failed to extract from both filename & caption
+            if ep_num is None or season is None:
+                missing = []
+                if season is None:
+                    missing.append("Season")
+                if ep_num is None:
+                    missing.append("Episode")
+                await message.reply_text(
+                    f"⛔ **Stopped [{idx}/{total}]** `{item['orig_name']}`\n"
+                    f"Failed to extract **{' & '.join(missing)}** from both filename and caption."
+                )
+                continue
 
             temp_input = os.path.join(DOWNLOAD_DIR, f"raw_{user_id}_{idx}_{item['orig_name']}")
             output_path = None
@@ -306,8 +337,12 @@ async def done_anime_command(client: Client, message: Message):
     if user_id in DEBOUNCE_TASKS:
         DEBOUNCE_TASKS.pop(user_id).cancel()
 
-    files.sort(key=lambda x: (x["ep_num"], x["q_rank"]))
-
+    files.sort(key=lambda x: (
+            x["season"] if x["season"] is not None else 999999,
+            x["ep_num"] if x["ep_num"] is not None else 999999,
+            x["q_rank"]
+        ))
+    
     # Start as a tracked background task so /clearall can cancel it anytime
     task = asyncio.create_task(
         _run_anime_queue(client, user_id, message, state["anime_name"], files)

@@ -17,25 +17,28 @@ LANG_MAP = {
 }
 
 def parse_file_metadata(filename: str):
-    """Extracts Season, Episode Number, and Quality hint (for queue sorting only)."""
+    """Extracts Season, Episode Number, and Quality (from filename or caption) for sorting & naming."""
     clean_name = filename or ""
     
+    # 1. Extract Quality
     q_match = re.search(r'(360p|480p|720p|1080p|2160p|4k)', clean_name, re.IGNORECASE)
     quality = q_match.group(1).lower() if q_match else "Unknown"
     if quality == "4k":
         quality = "2160p"
         
-    rank_map = {"480p": 1, "720p": 2, "1080p": 3}
-    quality_rank = rank_map.get(quality, 4)
+    rank_map = {"360p": 0, "480p": 1, "720p": 2, "1080p": 3, "2160p": 4}
+    quality_rank = rank_map.get(quality, 5)
 
+    # 2. Extract Season
     s_match = re.search(r'(?:S|Season)\s*0*(\d+)', clean_name, re.IGNORECASE)
     season = int(s_match.group(1)) if s_match else None
 
+    # 3. Extract Episode Number (Explicit patterns first)
     ep_num = None
     ep_patterns = [
-        r'S\d+\s*[-_.]?\s*E0*(\d+)',
-        r'\d+x0*(\d+)',
-        r'(?:Episode|Ep|E)\s*[-_.]?\s*0*(\d+)'
+        r'S\d+\s*[-_.]?\s*E0*(\d+)',           # S01E05, S01 - E05
+        r'\d+x0*(\d+)',                        # 1x05
+        r'(?:Episode|Ep|E)\s*[-_.]?\s*0*(\d+)' # Ep 05, E05
     ]
     for pat in ep_patterns:
         m = re.search(pat, clean_name, re.IGNORECASE)
@@ -43,12 +46,18 @@ def parse_file_metadata(filename: str):
             ep_num = int(m.group(1))
             break
 
+    # 4. Safe fallback: scrub Season/Audio/Codec/Quality numbers before matching standalone numbers
     if ep_num is None:
-        nums = re.findall(r'(?:^|[\s\-_.\[])0*(\d{1,3})(?:$|[\s\-_.\]])', clean_name)
-        ignored = {360, 480, 720, 1080, 2160, 264, 265, 10}
+        scrubbed = re.sub(r'(?:S|Season)\s*0*\d+', ' ', clean_name, flags=re.IGNORECASE)
+        scrubbed = re.sub(r'\b\d\.\d\b', ' ', scrubbed) # Ignore 2.0, 5.1, 7.1
+        scrubbed = re.sub(r'\b\d{1,2}\s*-?\s*bits?\b', ' ', scrubbed, flags=re.IGNORECASE) # Ignore 8-bit, 10bit
+        scrubbed = re.sub(r'\b[hx]\.?\s*26[45]\b', ' ', scrubbed, flags=re.IGNORECASE) # Ignore x264, H.265
+        scrubbed = re.sub(r'\b(?:360p|480p|720p|1080p|2160p|4k)\b', ' ', scrubbed, flags=re.IGNORECASE)
+
+        nums = re.findall(r'(?:^|[\s\-_.\[])0*(\d{1,3})(?:$|[\s\-_.\]])', scrubbed)
         for n in nums:
             val = int(n)
-            if val not in ignored and not (1990 <= val <= 2035):
+            if not (1990 <= val <= 2035):
                 ep_num = val
                 break
 
@@ -150,9 +159,12 @@ async def analyze_and_remux(input_path: str, output_dir: str, anime_name: str, s
     audio_streams = [s for s in streams if s.get("codec_type") == "audio"]
     sub_streams = [s for s in streams if s.get("codec_type") == "subtitle"]
 
-    # 1. Detect true Video Quality from ffprobe
-    detected_quality = _detect_video_quality(video_streams)
-    quality = detected_quality if detected_quality != "Unknown" else fallback_quality
+    # 1. Use filename/caption quality if found; otherwise detect via ffprobe
+    if fallback_quality and fallback_quality != "Unknown":
+        quality = fallback_quality
+    else:
+        detected_quality = _detect_video_quality(video_streams)
+        quality = detected_quality if detected_quality != "Unknown" else "Unknown"
 
     # 2. Process Audio Tracks (Tamil First)
     tamil_streams = []
