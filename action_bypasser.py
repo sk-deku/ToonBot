@@ -3,9 +3,10 @@ import json
 import requests
 import traceback
 from urllib.parse import urlparse
+from selenium.webdriver.common.action_chains import ActionChains
 from seleniumbase import SB
 
-print("🚀 Starting shrinki.cc -> themezon.net Bypasser...")
+print("🚀 Starting shrinki.cc Full Multi-Step Bypasser...")
 
 CHAT_ID = os.environ.get("CHAT_ID")
 MESSAGE_ID = os.environ.get("MESSAGE_ID")
@@ -17,7 +18,6 @@ links_data = json.loads(LINKS_JSON) if LINKS_JSON else []
 cached_data = json.loads(CACHED_JSON) if CACHED_JSON else []
 
 TARGET_DOMAIN = "shrinki.cc"
-NEXT_DOMAIN = "themezon.net"
 
 
 def update_ui(status_text, is_done=False, fatal_error=None):
@@ -29,7 +29,7 @@ def update_ui(status_text, is_done=False, fatal_error=None):
     quality = ref_data.get("quality", "Link")
 
     msg = f"🎬 **{anime}** • S{season} E{episode:02d} ({quality})\n"
-    msg += f"🎯 **Target:** `{TARGET_DOMAIN}` ➔ `{NEXT_DOMAIN}`\n"
+    msg += f"🎯 **Shortener:** `{TARGET_DOMAIN}`\n"
     msg += "━━━━━━━━━━━━━━\n\n"
     msg += f"{status_text}\n"
 
@@ -54,7 +54,7 @@ def update_ui(status_text, is_done=False, fatal_error=None):
         print(f"Telegram update failed: {e}")
 
 
-def run_shrinki_to_themezon():
+def run_shrinki_bypass():
     if not links_data:
         update_ui("❌ No redirect links provided.", is_done=True)
         return
@@ -109,6 +109,18 @@ def run_shrinki_to_themezon():
                         pass
             sb.driver.switch_to.window(keep)
             return keep
+
+        def human_activity():
+            """Feeds natural mouse moves & scroll events into the Journey page sig tracker."""
+            try:
+                body = sb.find_element("body")
+                ActionChains(sb.driver).move_to_element_with_offset(body, 220, 200).move_by_offset(45, 25).move_by_offset(-25, 35).perform()
+            except Exception:
+                pass
+            try:
+                sb.execute_script("window.scrollBy(0, 120);")
+            except Exception:
+                pass
 
         # ==========================================
         # STEP 1: Reach shrinki.cc from Toonworld
@@ -210,17 +222,13 @@ def run_shrinki_to_themezon():
             except Exception:
                 title = ""
 
-            # Only treat as full interstitial if "shrinkme" is NOT loaded yet
             is_cf_interstitial = (
                 any(k in title for k in ["just a moment", "attention required", "checking your browser"])
                 or sb.is_element_present("#challenge-running")
                 or sb.is_element_present("#challenge-stage")
             )
 
-            if not is_cf_interstitial and sb.is_element_present("#invisibleCaptchaShortlink"):
-                break  # Already on ShrinkMe.io first page!
-
-            if not is_cf_interstitial and "shrinkme" in title:
+            if not is_cf_interstitial and (sb.is_element_present("#invisibleCaptchaShortlink") or "shrinkme" in title):
                 break
 
             update_ui(f"🪄 **Step 2:** Solving Cloudflare Interstitial (Attempt {cf_attempt}/5)...")
@@ -232,7 +240,6 @@ def run_shrinki_to_themezon():
             sb.sleep(4)
             main_handle = close_other_tabs(main_handle)
 
-        # Verify ShrinkMe first page loaded
         try:
             sb.wait_for_element_present("#invisibleCaptchaShortlink", timeout=15)
         except Exception:
@@ -244,13 +251,13 @@ def run_shrinki_to_themezon():
             return
 
         # ==========================================
-        # STEP 3: Solve Turnstile on ShrinkMe First Page & Move to themezon.net
+        # STEP 3: Solve Turnstile on ShrinkMe First Page -> Reach Blog (#j-journey)
         # ==========================================
         update_ui("🧩 **Step 3:** Solving Turnstile on ShrinkMe first page...")
         cf_input = 'input[name="cf-turnstile-response"]'
         continue_btn = "#invisibleCaptchaShortlink"
 
-        sb.sleep(3)  # Let Turnstile widget inside #captchaShortlink render
+        sb.sleep(3)
 
         token_solved = False
         for t_attempt in range(1, 6):
@@ -269,13 +276,11 @@ def run_shrinki_to_themezon():
 
             sb.sleep(2)
 
-            # Close any ad popped by clicking Turnstile
             if len(sb.driver.window_handles) > pages_before:
                 main_handle = close_other_tabs(main_handle)
                 sb.sleep(1)
                 continue
 
-            # Poll up to 12 seconds for token generation
             for _ in range(12):
                 tok = sb.get_attribute(cf_input, "value") or ""
                 if len(tok) > 10:
@@ -294,8 +299,7 @@ def run_shrinki_to_themezon():
             update_ui("❌ Failed to solve Turnstile on ShrinkMe first page.", is_done=True)
             return
 
-        # Wait for #invisibleCaptchaShortlink to become enabled
-        update_ui("🖱️ **Step 3:** Token generated! Clicking Continue & closing ads...")
+        update_ui("🖱️ **Step 3:** Token generated! Clicking Continue & waiting for blog page...")
         try:
             sb.wait_for_attribute_not_present(continue_btn, "disabled", timeout=10)
         except Exception:
@@ -304,10 +308,8 @@ def run_shrinki_to_themezon():
             except Exception:
                 pass
 
-        # Click Continue, close popup ads (e.g. hai8g.com), and wait for themezon.net
-        themezon_url = None
+        blog_url = None
         for click_attempt in range(1, 6):
-            # Use js_click to bypass the fixed z-index overlay div cleanly
             try:
                 sb.js_click(continue_btn)
             except Exception:
@@ -316,31 +318,30 @@ def run_shrinki_to_themezon():
                 except Exception:
                     pass
 
-            # Poll up to 8 seconds for themezon.net while closing any ad tabs
-            for _ in range(16):
-                handles = list(sb.driver.window_handles)
-                for h in handles:
+            # Poll up to 10s for ANY blog domain containing #j-journey
+            for _ in range(20):
+                for h in list(sb.driver.window_handles):
                     try:
                         sb.driver.switch_to.window(h)
                         curr = sb.get_current_url()
-                        if NEXT_DOMAIN in curr:
-                            main_handle = h
-                            themezon_url = curr
-                            break
+                        if curr.startswith("http") and "toonworld4all" not in curr and "hai8g" not in curr:
+                            if sb.is_element_present("#j-journey") or sb.is_element_present("#j-start") or sb.is_element_present("#j-next"):
+                                main_handle = h
+                                blog_url = curr
+                                break
                     except Exception:
                         pass
 
-                if themezon_url:
+                if blog_url:
                     break
 
-                # Close any non-shrinki / non-themezon ad tabs (like hai8g.com)
+                # Close any popup ad tabs while waiting
                 for h in list(sb.driver.window_handles):
                     if h != main_handle:
                         try:
                             sb.driver.switch_to.window(h)
                             h_url = sb.get_current_url()
-                            if TARGET_DOMAIN not in h_url and NEXT_DOMAIN not in h_url:
-                                print(f"🚫 Closing ad tab: {h_url}")
+                            if TARGET_DOMAIN not in h_url and not sb.is_element_present("#j-journey"):
                                 sb.driver.close()
                         except Exception:
                             pass
@@ -350,53 +351,158 @@ def run_shrinki_to_themezon():
 
                 sb.sleep(0.5)
 
-            if themezon_url:
+            if blog_url:
                 main_handle = close_other_tabs(main_handle)
                 break
 
-            # Fallback: submit form directly if js_click didn't trigger navigation
             if click_attempt >= 2 and sb.is_element_present("#link-view"):
                 try:
                     sb.execute_script('document.getElementById("link-view").submit();')
                 except Exception:
                     pass
 
-        if not themezon_url:
+        if not blog_url:
             try:
-                sb.save_screenshot("screenshots/themezon_redirect_failed.png")
-                with open("screenshots/shrinki_after_continue.html", "w", encoding="utf-8") as f:
-                    f.write(sb.get_page_source())
+                sb.save_screenshot("screenshots/blog_redirect_failed.png")
             except Exception:
                 pass
-            update_ui(f"❌ Clicked Continue, but failed to reach `{NEXT_DOMAIN}`.\nCurr URL: `{sb.get_current_url()}`", is_done=True)
+            update_ui(f"❌ Failed to detect Journey Blog page (`#j-journey`).\nCurr URL: `{sb.get_current_url()}`", is_done=True)
             return
 
         # ==========================================
-        # STEP 4: Save themezon.net Page HTML & Screenshot
+        # STEP 4: Solve the 3 Journey Steps on the Blog Page (#j-journey)
+        # ==========================================
+        blog_domain = urlparse(blog_url).netloc
+        update_ui(f"📖 **Step 4:** Reached Blog (`{blog_domain}`)!\nStarting 3-step Journey...")
+
+        for j_loop in range(1, 6):  # Max 5 loops (normally 3 steps)
+            sb.sleep(1.5)
+
+            # If #j-journey is gone, we've left the blog and reached the 3rd/final page!
+            if not sb.is_element_present("#j-journey") and not sb.is_element_present("#j-next"):
+                print("✅ Left Journey blog! Moving to final step...")
+                break
+
+            step_num = sb.get_attribute("#j-journey", "data-step") or str(j_loop)
+            update_ui(f"📖 **Step 4:** Blog Journey (`{blog_domain}`) — **Step {step_num}/3**...")
+
+            # Feed natural human mouse + scroll signals
+            human_activity()
+
+            # 1. Click #j-start ("Click to verify" / "Generate Link") if visible
+            if sb.is_element_visible("#j-start"):
+                try:
+                    sb.scroll_to("#j-start")
+                    sb.sleep(0.3)
+                    sb.click("#j-start")
+                except Exception:
+                    try:
+                        sb.js_click("#j-start")
+                    except Exception:
+                        pass
+
+                sb.sleep(0.8)
+                # Close popup ad tab immediately so document.visibilityState stays 'visible' for /go/beat!
+                main_handle = close_other_tabs(main_handle)
+
+            # 2. Wait for the ~8-10s server countdown while handling any Protect Mode Turnstile challenge
+            next_unlocked = False
+            for wait_tick in range(30):
+                # Check if #j-next is enabled (disabled attribute removed)
+                if sb.is_element_present("#j-next"):
+                    disabled_attr = sb.get_attribute("#j-next", "disabled")
+                    if not disabled_attr and sb.is_element_visible("#j-next"):
+                        next_unlocked = True
+                        break
+
+                # Check if Protect Mode triggered a Turnstile challenge inside #smg-start
+                if sb.is_element_visible('iframe[src*="challenges.cloudflare.com"]'):
+                    update_ui(f"🛡️ **Step 4 (Step {step_num}/3):** Solving Protect Mode Turnstile...")
+                    try:
+                        sb.uc_gui_click_captcha()
+                    except Exception:
+                        pass
+                    sb.sleep(2)
+                    main_handle = close_other_tabs(main_handle)
+
+                # Keep focus on main_handle so /go/beat keeps ticking
+                if main_handle in sb.driver.window_handles:
+                    sb.driver.switch_to.window(main_handle)
+
+                # Periodic tiny scroll so sig stays active
+                if wait_tick % 4 == 0:
+                    human_activity()
+
+                sb.sleep(1)
+
+            if not next_unlocked:
+                try:
+                    sb.save_screenshot(f"screenshots/blog_step_{step_num}_timeout.png")
+                    with open(f"screenshots/blog_step_{step_num}_timeout.html", "w", encoding="utf-8") as f:
+                        f.write(sb.get_page_source())
+                except Exception:
+                    pass
+                update_ui(f"❌ Timed out waiting for `Continue Next` on Blog Step {step_num}.", is_done=True)
+                return
+
+            # 3. Click #j-next ("Continue Next") with real trusted click
+            update_ui(f"🖱️ **Step 4 (Step {step_num}/3):** Clicking `Continue Next`...")
+            try:
+                sb.scroll_to("#j-next")
+                sb.sleep(0.4)
+                human_activity()
+                sb.click("#j-next")
+            except Exception:
+                try:
+                    sb.js_click("#j-next")
+                except Exception:
+                    pass
+
+            sb.sleep(2.5)
+
+            # Check if any tab left the blog (back to shrinki.cc final page)
+            left_blog = False
+            for h in list(sb.driver.window_handles):
+                try:
+                    sb.driver.switch_to.window(h)
+                    curr = sb.get_current_url()
+                    if curr.startswith("http") and "hai8g" not in curr and blog_domain not in curr and not sb.is_element_present("#j-journey"):
+                        main_handle = h
+                        left_blog = True
+                        break
+                except Exception:
+                    pass
+
+            main_handle = close_other_tabs(main_handle)
+            if left_blog:
+                break
+
+        # ==========================================
+        # STEP 5: Save 3rd & Final Page HTML + Screenshot
         # ==========================================
         sb.sleep(3)
         final_url = sb.get_current_url()
         final_title = sb.get_title()
 
         try:
-            sb.save_screenshot("screenshots/themezon_page.png")
-            with open("screenshots/themezon_page.html", "w", encoding="utf-8") as f:
+            sb.save_screenshot("screenshots/shrinki_final_page.png")
+            with open("screenshots/shrinki_final_page.html", "w", encoding="utf-8") as f:
                 f.write(sb.get_page_source())
         except Exception as e:
-            print(f"Warning saving themezon HTML/screenshot: {e}")
+            print(f"Warning saving final page HTML/screenshot: {e}")
 
         update_ui(
-            f"✅ **Reached `{NEXT_DOMAIN}`!**\n\n"
+            f"✅ **Completed All 3 Blog Steps & Reached Final Page!**\n\n"
             f"🌐 **URL:** `{final_url}`\n"
             f"📄 **Title:** `{final_title}`\n\n"
-            f"📁 Saved `themezon_page.html` & `themezon_page.png` in GitHub Artifacts (`Bypass-Screenshots`)!",
+            f"📁 Saved `shrinki_final_page.html` & `shrinki_final_page.png` in GitHub Artifacts (`Bypass-Screenshots`)!",
             is_done=True,
         )
 
 
 if __name__ == "__main__":
     try:
-        run_shrinki_to_themezon()
+        run_shrinki_bypass()
     except Exception as e:
         print(f"FATAL ERROR:\n{traceback.format_exc()}")
         update_ui("⚠️ Process interrupted.", is_done=True, fatal_error=str(e))
