@@ -2,89 +2,73 @@ import os
 import json
 import requests
 import traceback
-from pymongo import MongoClient
+from urllib.parse import urlparse
 from seleniumbase import SB
 
-print("🚀 Starting Bypasser Script...")
+print("🚀 Starting Shortener Probe Script...")
 
 CHAT_ID = os.environ.get("CHAT_ID")
 MESSAGE_ID = os.environ.get("MESSAGE_ID")
 LINKS_JSON = os.environ.get("LINKS_JSON", "[]")
 CACHED_JSON = os.environ.get("CACHED_JSON", "[]")
 BOT_TOKEN = os.environ.get("BOT_TOKEN")
-MONGO_URI = os.environ.get("MONGO_URI")
-LOG_CHANNEL = os.environ.get("LOG_CHANNEL")
 
 links_data = json.loads(LINKS_JSON) if LINKS_JSON else []
 cached_data = json.loads(CACHED_JSON) if CACHED_JSON else []
 
-TARGET_DOMAIN = "exeygo.com"
-DOMAIN_PREFIX = TARGET_DOMAIN.split('.')[0]
+PROBE_ATTEMPTS = 5
 
-db_client = MongoClient(MONGO_URI)
-links_collection = db_client['ToonBotDB']['bypassed_links']
 
-def push_ui(tabs_state, is_done=False, fatal_error=None):
-    if not links_data and not cached_data: return
-    
-    ref_data = links_data[0] if links_data else cached_data[0]
-    anime = ref_data.get('anime_name', 'Unknown')
-    season = ref_data.get('season', '1')
-    episode = int(ref_data.get('episode', '1'))
-    
-    msg = f"🎬 <b>{anime}</b>\n┈┈┈┈┈┈┈┈┈\n📺 Season {season} • Episode {episode:02d}\n\n"
-    
-    # 1. Print Already Cached Links
-    for c in cached_data:
-        msg += f"🎞 <b>{c['quality']}</b>\n"
-        msg += f"└ 🔗 <a href='{c['initial_url']}'>Source</a>\n"
-        msg += f"└ 📥 Bypassed - <code>{c['final_url']}</code>\n\n"
-    
-    # 2. Print Actively Bypassing Links
-    for t in tabs_state:
-        msg += f"🎞 <b>{t['quality']}</b>\n"
-        msg += f"└ 🔗 <a href='{t['url']}'>Source</a>\n"
-        if t['final_url']:
-            msg += f"└ 📥 Bypassed - <code>{t['final_url']}</code>\n\n"
+def push_probe_ui(results, current_status="", is_done=False, fatal_error=None):
+    """Live updates the Telegram message with each discovered shortener domain & URL."""
+    ref_data = links_data[0] if links_data else (cached_data[0] if cached_data else {})
+    anime = ref_data.get("anime_name", "Unknown")
+    season = ref_data.get("season", "1")
+    episode = int(ref_data.get("episode", 1))
+    quality = ref_data.get("quality", "Link")
+
+    msg = f"🎬 **{anime}** • S{season} E{episode:02d} ({quality})\n"
+    msg += f"🔍 **Shortener Probe Mode ({len(results)}/{PROBE_ATTEMPTS})**\n"
+    msg += "━━━━━━━━━━━━━━\n\n"
+
+    for i, item in enumerate(results, 1):
+        if item["ok"]:
+            msg += f"**{i}.** 🌐 `{item['domain']}`\n└ 🔗 `{item['url']}`\n\n"
         else:
-            msg += f"└ 🔄 <i>{t['status']}</i>\n\n"
-            
-    msg += "━━━━━━━━━━━━━━\n"
+            msg += f"**{i}.** ❌ Failed: `{item['error']}`\n\n"
+
+    if current_status and not is_done:
+        msg += f"⏳ *{current_status}*\n"
 
     if fatal_error:
-        msg += f"❌ <b>FATAL ERROR:</b>\n`{fatal_error}`\n\n"
+        msg += f"\n❌ **FATAL ERROR:** `{fatal_error}`\n"
 
     if is_done:
-        msg += "🏁 <b>PROCESS COMPLETED</b>"
-        
+        msg += "🏁 **PROBE COMPLETED** — Tell me which shortener to bypass!"
+
     try:
         requests.post(
-            f"https://api.telegram.org/bot{BOT_TOKEN}/editMessageText", 
-            json={"chat_id": CHAT_ID, "message_id": MESSAGE_ID, "text": msg, "parse_mode": "HTML", "disable_web_page_preview": True},
-            timeout=10
+            f"https://api.telegram.org/bot{BOT_TOKEN}/editMessageText",
+            json={
+                "chat_id": CHAT_ID,
+                "message_id": MESSAGE_ID,
+                "text": msg,
+                "disable_web_page_preview": True,
+            },
+            timeout=10,
         )
-    except: pass
-    
-    if is_done and not fatal_error:
-        for t in tabs_state:
-            if t.get('final_url'):
-                links_collection.update_one(
-                    {"anime": anime, "season": season, "episode": episode, "quality": t['quality']},
-                    {"$set": {"initial_url": t['url'], "final_url": t['final_url']}},
-                    upsert=True
-                )
-                
-        if LOG_CHANNEL and LOG_CHANNEL.strip():
-            try:
-                requests.post(
-                    f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage", 
-                    json={"chat_id": LOG_CHANNEL, "text": msg, "parse_mode": "HTML", "disable_web_page_preview": True},
-                    timeout=10
-                )
-            except: pass
+    except Exception as e:
+        print(f"Telegram update failed: {e}")
 
 
-def run_multi_tab_bypass():
+def run_probe():
+    if not links_data:
+        push_probe_ui([], is_done=True, fatal_error="No redirect links provided.")
+        return
+
+    target_url = links_data[0]["url"]
+    results = []
+
     custom_args = (
         "--disable-dev-shm-usage "
         "--disable-blink-features=AutomationControlled "
@@ -93,266 +77,129 @@ def run_multi_tab_bypass():
         "--disable-extensions"
     )
 
-    # 🛑 EAGER LOAD: Stops waiting for ads to finish loading
-    with SB(uc=True, headless=False, page_load_strategy="eager", proxy="socks5://127.0.0.1:40000", chromium_arg=custom_args) as sb:
-        
-        # 🛑 TIMEOUTS: Kills deadlocked network requests after 15 seconds
-        sb.driver.set_page_load_timeout(15)
-        
-        sb.maximize_window()
-        sb.execute_cdp_cmd("Emulation.setTimezoneOverride", {"timezoneId": "America/New_York"})
-        sb.execute_cdp_cmd("Page.addScriptToEvaluateOnNewDocument", {
-            "source": """
-                Object.defineProperty(window, '__vhitBlocked', {get: () => 0, set: () => {}});
-                Object.defineProperty(window, 'adblock_allowed', {get: () => true, set: () => {}});
-            """
-        })
-        
-        tabs_state = []
-        for idx, link in enumerate(links_data):
-            try:
-                if idx == 0:
-                    sb.uc_open_with_reconnect(link["url"], reconnect_time=3)
-                else:
-                    sb.driver.execute_script(f"window.open('{link['url']}', '_blank');")
-                    sb.switch_to_window(len(sb.driver.window_handles)-1)
-                    sb.sleep(1)
-            except Exception as e:
-                print(f"Warning: Timeout opening {link['quality']}")
-                
-            tabs_state.append({
-                "quality": link["quality"],
-                "url": link["url"],
-                "handle": sb.driver.current_window_handle,
-                "status": "Starting...",
-                "final_url": None,
-                "failed": False
-            })
+    manual_selectors = [
+        '//div[contains(text(), "Manual System")]',
+        '//div[contains(text(), "Manual Method")]',
+        '//*[normalize-space()="Manual System"]',
+        '//*[normalize-space()="Manual Method"]',
+        'div[data-slot="field-label"]:contains("Manual")',
+    ]
 
-        base_handles = [t["handle"] for t in tabs_state]
-        
-        def destroy_ads(active_handle):
-            ad_closed = False
-            for h in sb.driver.window_handles:
-                if h not in base_handles:
+    continue_selectors = [
+        'button:contains("Go to Destination")',
+        'button:contains("Go to Continue")',
+        'a:contains("Go to Destination")',
+        'a:contains("Go to Continue")',
+        'button:contains("Continue")',
+    ]
+
+    with SB(
+        uc=True,
+        headless=False,
+        page_load_strategy="eager",
+        proxy="socks5://127.0.0.1:40000",
+        chromium_arg=custom_args,
+    ) as sb:
+        sb.driver.set_page_load_timeout(15)
+        sb.maximize_window()
+        main_handle = sb.driver.current_window_handle
+
+        def reset_tabs():
+            """Closes any extra popup/redirect tabs and focuses the main tab."""
+            for h in list(sb.driver.window_handles):
+                if h != main_handle:
                     try:
                         sb.driver.switch_to.window(h)
                         sb.driver.close()
-                        ad_closed = True
-                    except: pass
-            sb.driver.switch_to.window(active_handle)
-            return ad_closed
+                    except Exception:
+                        pass
+            sb.driver.switch_to.window(main_handle)
 
-        # ==========================================
-        # STEP 1: Toonworld Redirect 
-        # ==========================================
-        for t in tabs_state:
-            sb.driver.switch_to.window(t["handle"])
-            t["status"] = "Navigating to Redirector..."
-            push_ui(tabs_state)
-            
-            for _ in range(5):
-                try: sb.click('//div[contains(text(), "Manual System")]', timeout=2)
-                except: pass
-                
-                try: sb.click('button:contains("Go to Destination")', timeout=2)
-                except: pass
-                
-                if DOMAIN_PREFIX in sb.get_current_url():
-                    t["status"] = f"✅ Reached {TARGET_DOMAIN}"
-                    break
+        for attempt in range(1, PROBE_ATTEMPTS + 1):
+            push_probe_ui(results, current_status=f"Running Attempt {attempt}/{PROBE_ATTEMPTS}...")
+
+            try:
+                if attempt == 1:
+                    sb.uc_open_with_reconnect(target_url, reconnect_time=3)
                 else:
-                    # Non-blocking JS redirect so it doesn't freeze!
-                    sb.execute_script(f"window.location.href = '{t['url']}';")
-                    sb.sleep(2)
-            
-            if DOMAIN_PREFIX not in sb.get_current_url():
-                t["failed"] = True
-                t["status"] = "❌ Failed at Step 1"
-                sb.save_screenshot(f"screenshots/fail_step1_{t['quality']}.png")
+                    try:
+                        sb.open(target_url)
+                    except Exception:
+                        pass  # Ignore eager timeout if page already started redirecting
+            except Exception as e:
+                results.append({"ok": False, "error": f"Open error: {str(e)[:80]}"})
+                push_probe_ui(results)
+                reset_tabs()
+                continue
 
-        push_ui(tabs_state)
+            landed_url = None
+            clicked_manual = False
+            clicked_continue = False
 
-        # ==========================================
-        # STEP 2: Continue Button
-        # ==========================================
-        continue_selector = 'button[data-ref="continue"]'
-        
-        for t in tabs_state:
-            if t["failed"]: continue
-            sb.driver.switch_to.window(t["handle"])
-            t["status"] = "Clicking 'Continue'..."
-            push_ui(tabs_state)
-            
-            try: sb.wait_for_attribute_not_present(continue_selector, 'disabled', timeout=10)
-            except: pass
-            
-            for _ in range(6):
-                if not sb.is_element_visible(continue_selector):
-                    t["status"] = "✅ Continue Clicked!"
-                    break 
-                
-                try: sb.execute_script(f'document.querySelector("{continue_selector}").removeAttribute("disabled");')
-                except: pass
+            # Poll up to 15 seconds per attempt for redirect away from toonworld4all
+            for tick in range(30):
+                # 1. Check all open tabs to see if any redirected away from toonworld4all
+                for h in list(sb.driver.window_handles):
+                    try:
+                        sb.driver.switch_to.window(h)
+                        curr = sb.get_current_url()
+                        if curr.startswith("http") and "toonworld4all" not in curr:
+                            landed_url = curr
+                            break
+                    except Exception:
+                        pass
 
-                try: sb.click(continue_selector, timeout=1)
-                except: 
-                    try: sb.js_click(continue_selector)
-                    except: pass
-                
-                sb.sleep(1)
-                if destroy_ads(t["handle"]): continue 
-                
-                if not sb.is_element_visible(continue_selector):
-                    t["status"] = "✅ Continue Clicked!"
+                if landed_url:
                     break
 
-        push_ui(tabs_state)
+                # Focus back on main_handle to look for Manual / Continue buttons
+                sb.driver.switch_to.window(main_handle)
 
-        # ==========================================
-        # STEP 3: Cloudflare Widget
-        # ==========================================
-        sb.sleep(3) 
-        cf_input = 'input[name="cf-turnstile-response"]'
-        
-        for t in tabs_state:
-            if t["failed"]: continue
-            sb.driver.switch_to.window(t["handle"])
-            t["status"] = "Checking Cloudflare..."
-            push_ui(tabs_state)
-            
-            if sb.is_element_present(cf_input):
-                token = sb.get_attribute(cf_input, "value")
-                if not (token and len(token) > 10):
-                    for _ in range(4):
-                        try: sb.uc_gui_click_captcha()
-                        except: pass
-                        sb.sleep(2)
-                        
-                        if destroy_ads(t["handle"]): continue 
-                            
-                        token = sb.get_attribute(cf_input, "value")
-                        if token and len(token) > 10: break
-
-            t["status"] = "✅ Cloudflare Passed!"
-        push_ui(tabs_state)
-
-        # ==========================================
-        # STEP 4: Post-CF Submit
-        # ==========================================
-        post_cf_btn = 'button#invisibleCaptchaShortlink, button[data-ref="captcha"], button:contains("I am not a robot")'
-        
-        for t in tabs_state:
-            if t["failed"]: continue
-            sb.driver.switch_to.window(t["handle"])
-            t["status"] = "Submitting Captcha..."
-            push_ui(tabs_state)
-            
-            if sb.is_element_present(cf_input):
-                token = sb.get_attribute(cf_input, "value")
-                if token and len(token) > 10:
-                    for _ in range(6):
-                        if not sb.is_element_visible(post_cf_btn):
-                            t["status"] = "✅ Form Submitted!"
-                            break
-                            
-                        try: sb.click(post_cf_btn, timeout=1)
-                        except: 
-                            try: sb.js_click(post_cf_btn)
-                            except: pass
-                        
-                        sb.sleep(1)
-                        if destroy_ads(t["handle"]): continue
-                            
-                        if not sb.is_element_visible(post_cf_btn):
-                            t["status"] = "✅ Form Submitted!"
-                            break
-                else:
-                    t["status"] = "❌ CF Token missing."
-                    t["failed"] = True
-                    sb.save_screenshot(f"screenshots/cf_failed_{t['quality']}.png")
-
-        push_ui(tabs_state)
-
-        # ==========================================
-        # STEP 5: Get Link
-        # ==========================================
-        get_link_selectors = [
-            'a.get-link',                             
-            'button#get-link',                        
-            'form[action*="/go/"] button',            
-            'a[href*="/go/"]',                        
-            'button:contains("Get Link")',            
-            '//a[contains(text(), "Get Link")]'       
-        ]
-        
-        for t in tabs_state:
-            if not t["failed"]: t["status"] = "⏳ Waiting 10s for Countdown..."
-        push_ui(tabs_state)
-        sb.sleep(10)
-        
-        def attempt_get_link():
-            for t in tabs_state:
-                if t["failed"] or t["final_url"]: continue
-                
-                sb.driver.switch_to.window(t["handle"])
-                t["status"] = "Clicking Get Link..."
-                push_ui(tabs_state)
-                
-                for _ in range(3):
-                    for selector in get_link_selectors:
+                # 2. Select Manual System / Method if visible
+                if not clicked_manual:
+                    for sel in manual_selectors:
                         try:
-                            if sb.is_element_visible(selector):
-                                sb.click(selector, timeout=1)
-                                break 
-                        except: pass
-                    
-                    sb.sleep(1.5) 
-                    destroy_ads(t["handle"])
-                    
-                    current_url = sb.get_current_url()
-                    if DOMAIN_PREFIX not in current_url and "http" in current_url:
-                        t["final_url"] = current_url
-                        t["status"] = "✅ Extracted!"
-                        break
+                            if sb.is_element_visible(sel):
+                                sb.click(sel)
+                                clicked_manual = True
+                                sb.sleep(0.4)
+                                break
+                        except Exception:
+                            pass
 
-        attempt_get_link()
-        
-        if any(not t["final_url"] and not t["failed"] for t in tabs_state):
-            sb.sleep(5)
-            attempt_get_link()
-            
-        if any(not t["final_url"] and not t["failed"] for t in tabs_state):
-            sb.sleep(5)
-            attempt_get_link()
-            
-        for t in tabs_state:
-            if not t["failed"] and not t["final_url"]:
-                sb.driver.switch_to.window(t["handle"])
-                t["status"] = "❌ Get Link Timeout"
-                t["failed"] = True
-                sb.save_screenshot(f"screenshots/get_link_failed_{t['quality']}.png")
+                # 3. Click Go to Destination / Go to Continue if visible
+                if not clicked_continue:
+                    for sel in continue_selectors:
+                        try:
+                            if sb.is_element_visible(sel):
+                                try:
+                                    sb.click(sel)
+                                except Exception:
+                                    sb.js_click(sel)
+                                clicked_continue = True
+                                break
+                        except Exception:
+                            pass
 
-        push_ui(tabs_state, is_done=True)
+                sb.sleep(0.5)
+
+            if landed_url:
+                domain = urlparse(landed_url).netloc
+                results.append({"ok": True, "domain": domain, "url": landed_url})
+            else:
+                sb.save_screenshot(f"screenshots/probe_fail_{attempt}.png")
+                curr_debug = sb.get_current_url()
+                results.append({"ok": False, "error": f"Stuck at {urlparse(curr_debug).netloc}"})
+
+            push_probe_ui(results)
+            reset_tabs()
+
+        push_probe_ui(results, is_done=True)
 
 
 if __name__ == "__main__":
-    if links_data:
-        try:
-            run_multi_tab_bypass()
-        except Exception as e:
-            # 🛑 MASTER ERROR CATCHER: Sends catastrophic failures to Telegram
-            error_trace = traceback.format_exc()
-            print(f"FATAL ERROR:\n{error_trace}")
-            
-            # Save crash screenshot
-            try:
-                import pyscreenshot
-                img = pyscreenshot.grab()
-                img.save("screenshots/fatal_crash.png")
-            except: pass
-            
-            # We don't have tabs_state locally here, so just send a blank one with the error
-            push_ui([], is_done=True, fatal_error=str(e))
-    else:
-        push_ui([], is_done=True)
+    try:
+        run_probe()
+    except Exception as e:
+        print(f"FATAL ERROR:\n{traceback.format_exc()}")
+        push_probe_ui([], is_done=True, fatal_error=str(e))
