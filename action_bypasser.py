@@ -54,6 +54,14 @@ def update_ui(status_text, is_done=False, fatal_error=None):
         print(f"Telegram update failed: {e}")
 
 
+def safe_get_attr(sb, selector, attr):
+    """Safely fetches an attribute (returns None instead of crashing if missing)."""
+    try:
+        return sb.find_element(selector).get_attribute(attr)
+    except Exception:
+        return None
+
+
 def run_shrinki_bypass():
     if not links_data:
         update_ui("❌ No redirect links provided.", is_done=True)
@@ -261,7 +269,7 @@ def run_shrinki_bypass():
 
         token_solved = False
         for t_attempt in range(1, 6):
-            tok = sb.get_attribute(cf_input, "value") or ""
+            tok = safe_get_attr(sb, cf_input, "value") or ""
             if len(tok) > 10:
                 token_solved = True
                 break
@@ -282,7 +290,7 @@ def run_shrinki_bypass():
                 continue
 
             for _ in range(12):
-                tok = sb.get_attribute(cf_input, "value") or ""
+                tok = safe_get_attr(sb, cf_input, "value") or ""
                 if len(tok) > 10:
                     token_solved = True
                     break
@@ -318,7 +326,6 @@ def run_shrinki_bypass():
                 except Exception:
                     pass
 
-            # Poll up to 10s for ANY blog domain containing #j-journey
             for _ in range(20):
                 for h in list(sb.driver.window_handles):
                     try:
@@ -335,7 +342,6 @@ def run_shrinki_bypass():
                 if blog_url:
                     break
 
-                # Close any popup ad tabs while waiting
                 for h in list(sb.driver.window_handles):
                     if h != main_handle:
                         try:
@@ -375,18 +381,16 @@ def run_shrinki_bypass():
         blog_domain = urlparse(blog_url).netloc
         update_ui(f"📖 **Step 4:** Reached Blog (`{blog_domain}`)!\nStarting 3-step Journey...")
 
-        for j_loop in range(1, 6):  # Max 5 loops (normally 3 steps)
+        for j_loop in range(1, 6):
             sb.sleep(1.5)
 
-            # If #j-journey is gone, we've left the blog and reached the 3rd/final page!
             if not sb.is_element_present("#j-journey") and not sb.is_element_present("#j-next"):
                 print("✅ Left Journey blog! Moving to final step...")
                 break
 
-            step_num = sb.get_attribute("#j-journey", "data-step") or str(j_loop)
+            step_num = safe_get_attr(sb, "#j-journey", "data-step") or str(j_loop)
             update_ui(f"📖 **Step 4:** Blog Journey (`{blog_domain}`) — **Step {step_num}/3**...")
 
-            # Feed natural human mouse + scroll signals
             human_activity()
 
             # 1. Click #j-start ("Click to verify" / "Generate Link") if visible
@@ -402,20 +406,18 @@ def run_shrinki_bypass():
                         pass
 
                 sb.sleep(0.8)
-                # Close popup ad tab immediately so document.visibilityState stays 'visible' for /go/beat!
                 main_handle = close_other_tabs(main_handle)
 
             # 2. Wait for the ~8-10s server countdown while handling any Protect Mode Turnstile challenge
             next_unlocked = False
             for wait_tick in range(30):
-                # Check if #j-next is enabled (disabled attribute removed)
-                if sb.is_element_present("#j-next"):
-                    disabled_attr = sb.get_attribute("#j-next", "disabled")
-                    if not disabled_attr and sb.is_element_visible("#j-next"):
+                try:
+                    if sb.is_element_visible("#j-next") and sb.find_element("#j-next").is_enabled():
                         next_unlocked = True
                         break
+                except Exception:
+                    pass
 
-                # Check if Protect Mode triggered a Turnstile challenge inside #smg-start
                 if sb.is_element_visible('iframe[src*="challenges.cloudflare.com"]'):
                     update_ui(f"🛡️ **Step 4 (Step {step_num}/3):** Solving Protect Mode Turnstile...")
                     try:
@@ -425,11 +427,9 @@ def run_shrinki_bypass():
                     sb.sleep(2)
                     main_handle = close_other_tabs(main_handle)
 
-                # Keep focus on main_handle so /go/beat keeps ticking
                 if main_handle in sb.driver.window_handles:
                     sb.driver.switch_to.window(main_handle)
 
-                # Periodic tiny scroll so sig stays active
                 if wait_tick % 4 == 0:
                     human_activity()
 
@@ -460,7 +460,6 @@ def run_shrinki_bypass():
 
             sb.sleep(2.5)
 
-            # Check if any tab left the blog (back to shrinki.cc final page)
             left_blog = False
             for h in list(sb.driver.window_handles):
                 try:
