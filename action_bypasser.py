@@ -5,7 +5,7 @@ import traceback
 from urllib.parse import urlparse
 from seleniumbase import SB
 
-print("🚀 Starting shrinki.cc Step 1 & Cloudflare Bypasser...")
+print("🚀 Starting shrinki.cc -> themezon.net Bypasser...")
 
 CHAT_ID = os.environ.get("CHAT_ID")
 MESSAGE_ID = os.environ.get("MESSAGE_ID")
@@ -17,6 +17,7 @@ links_data = json.loads(LINKS_JSON) if LINKS_JSON else []
 cached_data = json.loads(CACHED_JSON) if CACHED_JSON else []
 
 TARGET_DOMAIN = "shrinki.cc"
+NEXT_DOMAIN = "themezon.net"
 
 
 def update_ui(status_text, is_done=False, fatal_error=None):
@@ -28,7 +29,7 @@ def update_ui(status_text, is_done=False, fatal_error=None):
     quality = ref_data.get("quality", "Link")
 
     msg = f"🎬 **{anime}** • S{season} E{episode:02d} ({quality})\n"
-    msg += f"🎯 **Target:** `{TARGET_DOMAIN}`\n"
+    msg += f"🎯 **Target:** `{TARGET_DOMAIN}` ➔ `{NEXT_DOMAIN}`\n"
     msg += "━━━━━━━━━━━━━━\n\n"
     msg += f"{status_text}\n"
 
@@ -53,7 +54,7 @@ def update_ui(status_text, is_done=False, fatal_error=None):
         print(f"Telegram update failed: {e}")
 
 
-def run_shrinki_step1():
+def run_shrinki_to_themezon():
     if not links_data:
         update_ui("❌ No redirect links provided.", is_done=True)
         return
@@ -94,11 +95,25 @@ def run_shrinki_step1():
         sb.driver.set_page_load_timeout(20)
         sb.maximize_window()
 
-        def close_other_tabs(keep_handle=None):
+        def close_other_tabs(keep_handle=None, prefer_domain=None):
+            """Closes popup ad tabs while safely preserving the main (or prefer_domain) tab."""
             handles = list(sb.driver.window_handles)
             if not handles:
                 return None
+
             keep = keep_handle if (keep_handle and keep_handle in handles) else handles[0]
+
+            # If a preferred destination (like themezon.net) opened in a new tab, keep THAT one instead
+            if prefer_domain:
+                for h in handles:
+                    try:
+                        sb.driver.switch_to.window(h)
+                        if prefer_domain in sb.get_current_url():
+                            keep = h
+                            break
+                    except Exception:
+                        pass
+
             for h in handles:
                 if h != keep:
                     try:
@@ -106,6 +121,7 @@ def run_shrinki_step1():
                         sb.driver.close()
                     except Exception:
                         pass
+
             sb.driver.switch_to.window(keep)
             return keep
 
@@ -128,13 +144,11 @@ def run_shrinki_step1():
             clicked_manual = False
             clicked_continue = False
 
-            # Poll up to 15 seconds for redirect to shrinki.cc (or another shortener)
             for _ in range(30):
                 handles = list(sb.driver.window_handles)
                 if not handles:
                     break
 
-                # Check if any tab reached TARGET_DOMAIN
                 for h in handles:
                     try:
                         sb.driver.switch_to.window(h)
@@ -149,8 +163,9 @@ def run_shrinki_step1():
                 if landed_url:
                     break
 
-                # If current tab redirected to a DIFFERENT shortener (not toonworld4all), abort this attempt early & retry
                 handles = list(sb.driver.window_handles)
+                if not handles:
+                    break
                 if main_handle not in handles:
                     main_handle = handles[0]
                 sb.driver.switch_to.window(main_handle)
@@ -201,107 +216,135 @@ def run_shrinki_step1():
             return
 
         # ==========================================
-        # STEP 2: Pass Full Cloudflare Verification Page
+        # STEP 2: Solve Turnstile on shrinki.cc
         # ==========================================
-        update_ui(f"🛡️ **Step 2:** Reached `{TARGET_DOMAIN}`!\nPassing Full Cloudflare Verification...")
+        update_ui(f"🛡️ **Step 2:** On `{TARGET_DOMAIN}`! Solving Turnstile...")
 
-        cf_passed = False
+        cf_input = 'input[name="cf-turnstile-response"]'
+        continue_btn = '#invisibleCaptchaShortlink'
+
+        sb.sleep(3)  # Let Turnstile widget render inside #captchaShortlink
+
+        cf_solved = False
         for cf_attempt in range(1, 6):
-            sb.sleep(4)  # Give Cloudflare full challenge JS time to render
-
-            try:
-                title = sb.get_title().lower()
-            except Exception:
-                title = ""
-
-            is_cf_interstitial = (
-                any(k in title for k in ["just a moment", "attention required", "checking your browser"])
-                or sb.is_element_present("#challenge-running")
-                or sb.is_element_present("#challenge-stage")
-            )
-            has_cf_widget = (
-                sb.is_element_present('input[name="cf-turnstile-response"]')
-                or sb.is_element_present('iframe[src*="challenges.cloudflare.com"]')
-            )
-
-            if not is_cf_interstitial and not has_cf_widget:
-                cf_passed = True
-                break
-
-            # If Turnstile token is already populated and not on "Just a moment..." page
-            if not is_cf_interstitial and sb.is_element_present('input[name="cf-turnstile-response"]'):
-                tok = sb.get_attribute('input[name="cf-turnstile-response"]', "value") or ""
+            # Check if token already populated
+            if sb.is_element_present(cf_input):
+                tok = sb.get_attribute(cf_input, "value") or ""
                 if len(tok) > 10:
-                    cf_passed = True
+                    cf_solved = True
                     break
 
-            update_ui(f"🪄 **Step 2:** Solving Cloudflare (Attempt {cf_attempt}/5)...")
-            try:
-                sb.save_screenshot(f"screenshots/shrinki_cf_before_{cf_attempt}.png")
-            except Exception:
-                pass
+            update_ui(f"🪄 **Step 2:** Clicking Turnstile Checkbox (Attempt {cf_attempt}/5)...")
+            handles_before = len(sb.driver.window_handles)
 
             try:
                 sb.uc_gui_click_captcha()
             except Exception as e:
                 print(f"uc_gui_click_captcha warning: {e}")
 
-            sb.sleep(4)
-            main_handle = close_other_tabs(main_handle)
+            sb.sleep(2)
 
-            # Wait up to 12s for Cloudflare interstitial to clear and load first page
+            # Close any ad popup that intercepted the Turnstile click
+            if len(sb.driver.window_handles) > handles_before:
+                print("🚫 Ad popup intercepted Turnstile click! Closing ad...")
+                main_handle = close_other_tabs(main_handle)
+                sb.sleep(1)
+                continue
+
+            # Poll up to 12s for Turnstile token to populate
             for _ in range(12):
-                try:
-                    t_now = sb.get_title().lower()
-                except Exception:
-                    t_now = ""
-
-                still_interstitial = (
-                    any(k in t_now for k in ["just a moment", "attention required", "checking your browser"])
-                    or sb.is_element_present("#challenge-running")
-                )
-                if not still_interstitial:
-                    cf_passed = True
-                    break
+                if sb.is_element_present(cf_input):
+                    tok = sb.get_attribute(cf_input, "value") or ""
+                    if len(tok) > 10:
+                        cf_solved = True
+                        break
                 sb.sleep(1)
 
-            if cf_passed:
+            if cf_solved:
                 break
 
-        if not cf_passed:
+        if not cf_solved:
             try:
                 sb.save_screenshot("screenshots/shrinki_cf_failed.png")
             except Exception:
                 pass
-            update_ui("❌ **Cloudflare Verification Failed / Timed Out.** (Check `Bypass-Screenshots` artifact)", is_done=True)
+            update_ui("❌ **Turnstile verification failed on `shrinki.cc`.**", is_done=True)
             return
 
         # ==========================================
-        # STEP 3: Save First Page HTML & Screenshot
+        # STEP 3: Click Continue & Move to themezon.net
         # ==========================================
-        sb.sleep(2)
-        final_first_url = sb.get_current_url()
-        final_title = sb.get_title()
+        update_ui(f"✅ **Turnstile Passed!**\n🖱️ Clicking `Continue` to reach `{NEXT_DOMAIN}`...")
 
         try:
-            sb.save_screenshot("screenshots/shrinki_first_page.png")
-            with open("screenshots/shrinki_first_page.html", "w", encoding="utf-8") as f:
+            sb.wait_for_attribute_not_present(continue_btn, "disabled", timeout=10)
+        except Exception:
+            pass
+
+        reached_next = False
+        for click_attempt in range(1, 6):
+            # Scroll button into view so fixed ad overlays are less likely to cover it
+            try:
+                sb.scroll_to(continue_btn)
+            except Exception:
+                pass
+
+            # Click Continue (falls back to js_click if z-index ad div blocks physical click)
+            try:
+                sb.click(continue_btn)
+            except Exception:
+                try:
+                    sb.js_click(continue_btn)
+                except Exception:
+                    pass
+
+            # Poll up to 8s per click for redirect to themezon.net while closing ad tabs (hai8g.com)
+            for _ in range(16):
+                main_handle = close_other_tabs(main_handle, prefer_domain=NEXT_DOMAIN)
+                curr = sb.get_current_url()
+                if NEXT_DOMAIN in curr or (curr.startswith("http") and TARGET_DOMAIN not in curr):
+                    reached_next = True
+                    break
+                sb.sleep(0.5)
+
+            if reached_next:
+                break
+
+        if not reached_next:
+            try:
+                sb.save_screenshot("screenshots/shrinki_continue_failed.png")
+            except Exception:
+                pass
+            update_ui(f"❌ Clicked Continue, but did not redirect to `{NEXT_DOMAIN}`.", is_done=True)
+            return
+
+        # ==========================================
+        # STEP 4: Capture themezon.net HTML & Screenshot
+        # ==========================================
+        sb.sleep(3)
+        main_handle = close_other_tabs(main_handle, prefer_domain=NEXT_DOMAIN)
+        next_url = sb.get_current_url()
+        next_title = sb.get_title()
+
+        try:
+            sb.save_screenshot("screenshots/themezon_page.png")
+            with open("screenshots/themezon_page.html", "w", encoding="utf-8") as f:
                 f.write(sb.get_page_source())
         except Exception as e:
-            print(f"Warning saving HTML/screenshot: {e}")
+            print(f"Warning saving themezon HTML/screenshot: {e}")
 
         update_ui(
-            f"✅ **Passed Cloudflare & Reached First Page!**\n\n"
-            f"🌐 **URL:** `{final_first_url}`\n"
-            f"📄 **Title:** `{final_title}`\n\n"
-            f"📁 Saved `shrinki_first_page.html` & `shrinki_first_page.png` in GitHub Artifacts (`Bypass-Screenshots`)!",
+            f"✅ **Reached Next Step (`{NEXT_DOMAIN}`)!**\n\n"
+            f"🌐 **URL:** `{next_url}`\n"
+            f"📄 **Title:** `{next_title}`\n\n"
+            f"📁 Saved `themezon_page.html` & `themezon_page.png` in GitHub Artifacts (`Bypass-Screenshots`)!",
             is_done=True,
         )
 
 
 if __name__ == "__main__":
     try:
-        run_shrinki_step1()
+        run_shrinki_to_themezon()
     except Exception as e:
         print(f"FATAL ERROR:\n{traceback.format_exc()}")
         update_ui("⚠️ Process interrupted.", is_done=True, fatal_error=str(e))
