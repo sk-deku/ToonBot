@@ -102,18 +102,21 @@ def run_probe():
     ) as sb:
         sb.driver.set_page_load_timeout(15)
         sb.maximize_window()
-        main_handle = sb.driver.current_window_handle
 
         def reset_tabs():
-            """Closes any extra popup/redirect tabs and focuses the main tab."""
-            for h in list(sb.driver.window_handles):
-                if h != main_handle:
-                    try:
-                        sb.driver.switch_to.window(h)
-                        sb.driver.close()
-                    except Exception:
-                        pass
-            sb.driver.switch_to.window(main_handle)
+            """Keeps a single valid window handle and closes all other tabs."""
+            handles = list(sb.driver.window_handles)
+            if not handles:
+                return None
+            keep = handles[0]
+            for h in handles[1:]:
+                try:
+                    sb.driver.switch_to.window(h)
+                    sb.driver.close()
+                except Exception:
+                    pass
+            sb.driver.switch_to.window(keep)
+            return keep
 
         for attempt in range(1, PROBE_ATTEMPTS + 1):
             push_probe_ui(results, current_status=f"Running Attempt {attempt}/{PROBE_ATTEMPTS}...")
@@ -125,21 +128,27 @@ def run_probe():
                     try:
                         sb.open(target_url)
                     except Exception:
-                        pass  # Ignore eager timeout if page already started redirecting
+                        pass
             except Exception as e:
                 results.append({"ok": False, "error": f"Open error: {str(e)[:80]}"})
                 push_probe_ui(results)
                 reset_tabs()
                 continue
 
+            # Capture main_handle AFTER uc_open_with_reconnect!
+            main_handle = reset_tabs()
             landed_url = None
             clicked_manual = False
             clicked_continue = False
 
             # Poll up to 15 seconds per attempt for redirect away from toonworld4all
             for tick in range(30):
+                handles = list(sb.driver.window_handles)
+                if not handles:
+                    break
+
                 # 1. Check all open tabs to see if any redirected away from toonworld4all
-                for h in list(sb.driver.window_handles):
+                for h in handles:
                     try:
                         sb.driver.switch_to.window(h)
                         curr = sb.get_current_url()
@@ -152,7 +161,12 @@ def run_probe():
                 if landed_url:
                     break
 
-                # Focus back on main_handle to look for Manual / Continue buttons
+                # Ensure main_handle is still valid before switching back
+                handles = list(sb.driver.window_handles)
+                if not handles:
+                    break
+                if main_handle not in handles:
+                    main_handle = handles[0]
                 sb.driver.switch_to.window(main_handle)
 
                 # 2. Select Manual System / Method if visible
@@ -187,9 +201,13 @@ def run_probe():
                 domain = urlparse(landed_url).netloc
                 results.append({"ok": True, "domain": domain, "url": landed_url})
             else:
-                sb.save_screenshot(f"screenshots/probe_fail_{attempt}.png")
-                curr_debug = sb.get_current_url()
-                results.append({"ok": False, "error": f"Stuck at {urlparse(curr_debug).netloc}"})
+                try:
+                    sb.save_screenshot(f"screenshots/probe_fail_{attempt}.png")
+                    curr_debug = sb.get_current_url()
+                    err_loc = urlparse(curr_debug).netloc
+                except Exception:
+                    err_loc = "unknown"
+                results.append({"ok": False, "error": f"Stuck at {err_loc}"})
 
             push_probe_ui(results)
             reset_tabs()
