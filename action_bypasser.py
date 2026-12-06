@@ -95,25 +95,11 @@ def run_shrinki_to_themezon():
         sb.driver.set_page_load_timeout(20)
         sb.maximize_window()
 
-        def close_other_tabs(keep_handle=None, prefer_domain=None):
-            """Closes popup ad tabs while safely preserving the main (or prefer_domain) tab."""
+        def close_other_tabs(keep_handle=None):
             handles = list(sb.driver.window_handles)
             if not handles:
                 return None
-
             keep = keep_handle if (keep_handle and keep_handle in handles) else handles[0]
-
-            # If a preferred destination (like themezon.net) opened in a new tab, keep THAT one instead
-            if prefer_domain:
-                for h in handles:
-                    try:
-                        sb.driver.switch_to.window(h)
-                        if prefer_domain in sb.get_current_url():
-                            keep = h
-                            break
-                    except Exception:
-                        pass
-
             for h in handles:
                 if h != keep:
                     try:
@@ -121,7 +107,6 @@ def run_shrinki_to_themezon():
                         sb.driver.close()
                     except Exception:
                         pass
-
             sb.driver.switch_to.window(keep)
             return keep
 
@@ -164,8 +149,6 @@ def run_shrinki_to_themezon():
                     break
 
                 handles = list(sb.driver.window_handles)
-                if not handles:
-                    break
                 if main_handle not in handles:
                     main_handle = handles[0]
                 sb.driver.switch_to.window(main_handle)
@@ -216,115 +199,184 @@ def run_shrinki_to_themezon():
             return
 
         # ==========================================
-        # STEP 2: Solve Turnstile on shrinki.cc
+        # STEP 2: Pass Full Cloudflare Interstitial (If Shown)
         # ==========================================
-        update_ui(f"🛡️ **Step 2:** On `{TARGET_DOMAIN}`! Solving Turnstile...")
+        update_ui(f"🛡️ **Step 2:** Reached `{TARGET_DOMAIN}`!\nChecking for Cloudflare Interstitial...")
 
-        cf_input = 'input[name="cf-turnstile-response"]'
-        continue_btn = '#invisibleCaptchaShortlink'
-
-        sb.sleep(3)  # Let Turnstile widget render inside #captchaShortlink
-
-        cf_solved = False
         for cf_attempt in range(1, 6):
-            # Check if token already populated
-            if sb.is_element_present(cf_input):
-                tok = sb.get_attribute(cf_input, "value") or ""
-                if len(tok) > 10:
-                    cf_solved = True
-                    break
+            sb.sleep(3)
+            try:
+                title = sb.get_title().lower()
+            except Exception:
+                title = ""
 
-            update_ui(f"🪄 **Step 2:** Clicking Turnstile Checkbox (Attempt {cf_attempt}/5)...")
-            handles_before = len(sb.driver.window_handles)
+            # Only treat as full interstitial if "shrinkme" is NOT loaded yet
+            is_cf_interstitial = (
+                any(k in title for k in ["just a moment", "attention required", "checking your browser"])
+                or sb.is_element_present("#challenge-running")
+                or sb.is_element_present("#challenge-stage")
+            )
+
+            if not is_cf_interstitial and sb.is_element_present("#invisibleCaptchaShortlink"):
+                break  # Already on ShrinkMe.io first page!
+
+            if not is_cf_interstitial and "shrinkme" in title:
+                break
+
+            update_ui(f"🪄 **Step 2:** Solving Cloudflare Interstitial (Attempt {cf_attempt}/5)...")
+            try:
+                sb.uc_gui_click_captcha()
+            except Exception as e:
+                print(f"Interstitial click warning: {e}")
+
+            sb.sleep(4)
+            main_handle = close_other_tabs(main_handle)
+
+        # Verify ShrinkMe first page loaded
+        try:
+            sb.wait_for_element_present("#invisibleCaptchaShortlink", timeout=15)
+        except Exception:
+            try:
+                sb.save_screenshot("screenshots/shrinki_interstitial_failed.png")
+            except Exception:
+                pass
+            update_ui("❌ Stuck on Cloudflare Interstitial before ShrinkMe first page.", is_done=True)
+            return
+
+        # ==========================================
+        # STEP 3: Solve Turnstile on ShrinkMe First Page & Move to themezon.net
+        # ==========================================
+        update_ui("🧩 **Step 3:** Solving Turnstile on ShrinkMe first page...")
+        cf_input = 'input[name="cf-turnstile-response"]'
+        continue_btn = "#invisibleCaptchaShortlink"
+
+        sb.sleep(3)  # Let Turnstile widget inside #captchaShortlink render
+
+        token_solved = False
+        for t_attempt in range(1, 6):
+            tok = sb.get_attribute(cf_input, "value") or ""
+            if len(tok) > 10:
+                token_solved = True
+                break
+
+            update_ui(f"🪄 **Step 3:** Clicking ShrinkMe Turnstile (Attempt {t_attempt}/5)...")
+            pages_before = len(sb.driver.window_handles)
 
             try:
                 sb.uc_gui_click_captcha()
             except Exception as e:
-                print(f"uc_gui_click_captcha warning: {e}")
+                print(f"Turnstile click warning: {e}")
 
             sb.sleep(2)
 
-            # Close any ad popup that intercepted the Turnstile click
-            if len(sb.driver.window_handles) > handles_before:
-                print("🚫 Ad popup intercepted Turnstile click! Closing ad...")
+            # Close any ad popped by clicking Turnstile
+            if len(sb.driver.window_handles) > pages_before:
                 main_handle = close_other_tabs(main_handle)
                 sb.sleep(1)
                 continue
 
-            # Poll up to 12s for Turnstile token to populate
+            # Poll up to 12 seconds for token generation
             for _ in range(12):
-                if sb.is_element_present(cf_input):
-                    tok = sb.get_attribute(cf_input, "value") or ""
-                    if len(tok) > 10:
-                        cf_solved = True
-                        break
+                tok = sb.get_attribute(cf_input, "value") or ""
+                if len(tok) > 10:
+                    token_solved = True
+                    break
                 sb.sleep(1)
 
-            if cf_solved:
+            if token_solved:
                 break
 
-        if not cf_solved:
+        if not token_solved:
             try:
-                sb.save_screenshot("screenshots/shrinki_cf_failed.png")
+                sb.save_screenshot("screenshots/shrinki_turnstile_failed.png")
             except Exception:
                 pass
-            update_ui("❌ **Turnstile verification failed on `shrinki.cc`.**", is_done=True)
+            update_ui("❌ Failed to solve Turnstile on ShrinkMe first page.", is_done=True)
             return
 
-        # ==========================================
-        # STEP 3: Click Continue & Move to themezon.net
-        # ==========================================
-        update_ui(f"✅ **Turnstile Passed!**\n🖱️ Clicking `Continue` to reach `{NEXT_DOMAIN}`...")
-
+        # Wait for #invisibleCaptchaShortlink to become enabled
+        update_ui("🖱️ **Step 3:** Token generated! Clicking Continue & closing ads...")
         try:
             sb.wait_for_attribute_not_present(continue_btn, "disabled", timeout=10)
         except Exception:
-            pass
-
-        reached_next = False
-        for click_attempt in range(1, 6):
-            # Scroll button into view so fixed ad overlays are less likely to cover it
             try:
-                sb.scroll_to(continue_btn)
+                sb.execute_script('document.getElementById("invisibleCaptchaShortlink").removeAttribute("disabled");')
             except Exception:
                 pass
 
-            # Click Continue (falls back to js_click if z-index ad div blocks physical click)
+        # Click Continue, close popup ads (e.g. hai8g.com), and wait for themezon.net
+        themezon_url = None
+        for click_attempt in range(1, 6):
+            # Use js_click to bypass the fixed z-index overlay div cleanly
             try:
-                sb.click(continue_btn)
+                sb.js_click(continue_btn)
             except Exception:
                 try:
-                    sb.js_click(continue_btn)
+                    sb.click(continue_btn)
                 except Exception:
                     pass
 
-            # Poll up to 8s per click for redirect to themezon.net while closing ad tabs (hai8g.com)
+            # Poll up to 8 seconds for themezon.net while closing any ad tabs
             for _ in range(16):
-                main_handle = close_other_tabs(main_handle, prefer_domain=NEXT_DOMAIN)
-                curr = sb.get_current_url()
-                if NEXT_DOMAIN in curr or (curr.startswith("http") and TARGET_DOMAIN not in curr):
-                    reached_next = True
+                handles = list(sb.driver.window_handles)
+                for h in handles:
+                    try:
+                        sb.driver.switch_to.window(h)
+                        curr = sb.get_current_url()
+                        if NEXT_DOMAIN in curr:
+                            main_handle = h
+                            themezon_url = curr
+                            break
+                    except Exception:
+                        pass
+
+                if themezon_url:
                     break
+
+                # Close any non-shrinki / non-themezon ad tabs (like hai8g.com)
+                for h in list(sb.driver.window_handles):
+                    if h != main_handle:
+                        try:
+                            sb.driver.switch_to.window(h)
+                            h_url = sb.get_current_url()
+                            if TARGET_DOMAIN not in h_url and NEXT_DOMAIN not in h_url:
+                                print(f"🚫 Closing ad tab: {h_url}")
+                                sb.driver.close()
+                        except Exception:
+                            pass
+
+                if main_handle in sb.driver.window_handles:
+                    sb.driver.switch_to.window(main_handle)
+
                 sb.sleep(0.5)
 
-            if reached_next:
+            if themezon_url:
+                main_handle = close_other_tabs(main_handle)
                 break
 
-        if not reached_next:
+            # Fallback: submit form directly if js_click didn't trigger navigation
+            if click_attempt >= 2 and sb.is_element_present("#link-view"):
+                try:
+                    sb.execute_script('document.getElementById("link-view").submit();')
+                except Exception:
+                    pass
+
+        if not themezon_url:
             try:
-                sb.save_screenshot("screenshots/shrinki_continue_failed.png")
+                sb.save_screenshot("screenshots/themezon_redirect_failed.png")
+                with open("screenshots/shrinki_after_continue.html", "w", encoding="utf-8") as f:
+                    f.write(sb.get_page_source())
             except Exception:
                 pass
-            update_ui(f"❌ Clicked Continue, but did not redirect to `{NEXT_DOMAIN}`.", is_done=True)
+            update_ui(f"❌ Clicked Continue, but failed to reach `{NEXT_DOMAIN}`.\nCurr URL: `{sb.get_current_url()}`", is_done=True)
             return
 
         # ==========================================
-        # STEP 4: Capture themezon.net HTML & Screenshot
+        # STEP 4: Save themezon.net Page HTML & Screenshot
         # ==========================================
         sb.sleep(3)
-        main_handle = close_other_tabs(main_handle, prefer_domain=NEXT_DOMAIN)
-        next_url = sb.get_current_url()
-        next_title = sb.get_title()
+        final_url = sb.get_current_url()
+        final_title = sb.get_title()
 
         try:
             sb.save_screenshot("screenshots/themezon_page.png")
@@ -334,9 +386,9 @@ def run_shrinki_to_themezon():
             print(f"Warning saving themezon HTML/screenshot: {e}")
 
         update_ui(
-            f"✅ **Reached Next Step (`{NEXT_DOMAIN}`)!**\n\n"
-            f"🌐 **URL:** `{next_url}`\n"
-            f"📄 **Title:** `{next_title}`\n\n"
+            f"✅ **Reached `{NEXT_DOMAIN}`!**\n\n"
+            f"🌐 **URL:** `{final_url}`\n"
+            f"📄 **Title:** `{final_title}`\n\n"
             f"📁 Saved `themezon_page.html` & `themezon_page.png` in GitHub Artifacts (`Bypass-Screenshots`)!",
             is_done=True,
         )
