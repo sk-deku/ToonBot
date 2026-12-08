@@ -54,14 +54,6 @@ def update_ui(status_text, is_done=False, fatal_error=None):
         print(f"Telegram update failed: {e}")
 
 
-def safe_get_attr(sb, selector, attr):
-    """Safely fetches an attribute (returns None instead of crashing if missing)."""
-    try:
-        return sb.find_element(selector).get_attribute(attr)
-    except Exception:
-        return None
-
-
 def run_shrinki_bypass():
     if not links_data:
         update_ui("❌ No redirect links provided.", is_done=True)
@@ -102,6 +94,14 @@ def run_shrinki_bypass():
     ) as sb:
         sb.driver.set_page_load_timeout(20)
         sb.maximize_window()
+
+        def safe_attr(selector, attr):
+            """Returns attribute value or None without throwing when attribute is absent."""
+            try:
+                el = sb.find_element(selector, timeout=1)
+                return el.get_attribute(attr)
+            except Exception:
+                return None
 
         def close_other_tabs(keep_handle=None):
             handles = list(sb.driver.window_handles)
@@ -269,7 +269,7 @@ def run_shrinki_bypass():
 
         token_solved = False
         for t_attempt in range(1, 6):
-            tok = safe_get_attr(sb, cf_input, "value") or ""
+            tok = safe_attr(cf_input, "value") or ""
             if len(tok) > 10:
                 token_solved = True
                 break
@@ -290,7 +290,7 @@ def run_shrinki_bypass():
                 continue
 
             for _ in range(12):
-                tok = safe_get_attr(sb, cf_input, "value") or ""
+                tok = safe_attr(cf_input, "value") or ""
                 if len(tok) > 10:
                     token_solved = True
                     break
@@ -388,7 +388,7 @@ def run_shrinki_bypass():
                 print("✅ Left Journey blog! Moving to final step...")
                 break
 
-            step_num = safe_get_attr(sb, "#j-journey", "data-step") or str(j_loop)
+            step_num = safe_attr("#j-journey", "data-step") or str(j_loop)
             update_ui(f"📖 **Step 4:** Blog Journey (`{blog_domain}`) — **Step {step_num}/3**...")
 
             human_activity()
@@ -408,11 +408,14 @@ def run_shrinki_bypass():
                 sb.sleep(0.8)
                 main_handle = close_other_tabs(main_handle)
 
-            # 2. Wait for the ~8-10s server countdown while handling any Protect Mode Turnstile challenge
+            # 2. Wait safely for #j-next to unlock (disabled removed)
             next_unlocked = False
             for wait_tick in range(30):
                 try:
-                    if sb.is_element_visible("#j-next") and sb.find_element("#j-next").is_enabled():
+                    is_ready = sb.execute_script(
+                        "var el = document.getElementById('j-next'); return !!(el && !el.disabled && el.offsetParent !== null);"
+                    )
+                    if is_ready:
                         next_unlocked = True
                         break
                 except Exception:
@@ -445,7 +448,7 @@ def run_shrinki_bypass():
                 update_ui(f"❌ Timed out waiting for `Continue Next` on Blog Step {step_num}.", is_done=True)
                 return
 
-            # 3. Click #j-next ("Continue Next") with real trusted click
+            # 3. Click #j-next ("Continue Next")
             update_ui(f"🖱️ **Step 4 (Step {step_num}/3):** Clicking `Continue Next`...")
             try:
                 sb.scroll_to("#j-next")
