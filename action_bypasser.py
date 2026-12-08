@@ -259,18 +259,32 @@ def run_shrinki_bypass():
             return
 
         # ==========================================
+# ==========================================
         # STEP 3: Solve Turnstile on ShrinkMe First Page -> Reach Blog (#j-journey)
         # ==========================================
         update_ui("🧩 **Step 3:** Solving Turnstile on ShrinkMe first page...")
-        cf_input = 'input[name="cf-turnstile-response"]'
         continue_btn = "#invisibleCaptchaShortlink"
+
+        def is_shrinkme_cf_solved():
+            """True if ANY cf-turnstile-response has a token OR #invisibleCaptchaShortlink is enabled."""
+            try:
+                return sb.execute_script("""
+                    var btn = document.getElementById('invisibleCaptchaShortlink');
+                    if (btn && !btn.disabled) return true;
+                    var inputs = document.querySelectorAll('input[name="cf-turnstile-response"]');
+                    for (var i = 0; i < inputs.length; i++) {
+                        if (inputs[i].value && inputs[i].value.length > 10) return true;
+                    }
+                    return false;
+                """)
+            except Exception:
+                return False
 
         sb.sleep(3)
 
         token_solved = False
         for t_attempt in range(1, 6):
-            tok = safe_attr(cf_input, "value") or ""
-            if len(tok) > 10:
+            if is_shrinkme_cf_solved():
                 token_solved = True
                 break
 
@@ -287,14 +301,16 @@ def run_shrinki_bypass():
             if len(sb.driver.window_handles) > pages_before:
                 main_handle = close_other_tabs(main_handle)
                 sb.sleep(1)
-                continue
-
-            for _ in range(12):
-                tok = safe_attr(cf_input, "value") or ""
-                if len(tok) > 10:
+                if is_shrinkme_cf_solved():
                     token_solved = True
                     break
-                sb.sleep(1)
+                continue
+
+            for _ in range(24):  # Poll every 0.5s for up to 12s
+                if is_shrinkme_cf_solved():
+                    token_solved = True
+                    break
+                sb.sleep(0.5)
 
             if token_solved:
                 break
