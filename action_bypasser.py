@@ -259,7 +259,6 @@ def run_shrinki_bypass():
             return
 
         # ==========================================
-# ==========================================
         # STEP 3: Solve Turnstile on ShrinkMe First Page -> Reach Blog (#j-journey)
         # ==========================================
         update_ui("🧩 **Step 3:** Solving Turnstile on ShrinkMe first page...")
@@ -392,25 +391,38 @@ def run_shrinki_bypass():
             return
 
         # ==========================================
-        # STEP 4: Solve the 3 Journey Steps on the Blog Page (#j-journey)
+# ==========================================
+        # STEP 4: Solve All 3 Journey Steps on the Blog Page (#j-journey)
         # ==========================================
         blog_domain = urlparse(blog_url).netloc
         update_ui(f"📖 **Step 4:** Reached Blog (`{blog_domain}`)!\nStarting 3-step Journey...")
 
-        for j_loop in range(1, 6):
-            sb.sleep(1.5)
+        for j_loop in range(1, 6):  # Max 5 iterations (normally 3 steps: 1 -> 2 -> 3)
+            # Wait for DOM to finish loading before checking #j-journey
+            for _ in range(20):
+                try:
+                    if sb.execute_script("return document.readyState") == "complete":
+                        break
+                except Exception:
+                    pass
+                sb.sleep(0.5)
+
+            main_handle = close_other_tabs(main_handle)
 
             if not sb.is_element_present("#j-journey") and not sb.is_element_present("#j-next"):
-                print("✅ Left Journey blog! Moving to final step...")
+                print("✅ #j-journey is gone! Moving to 3rd & final page...")
                 break
 
             step_num = safe_attr("#j-journey", "data-step") or str(j_loop)
-            update_ui(f"📖 **Step 4:** Blog Journey (`{blog_domain}`) — **Step {step_num}/3**...")
+            prev_url = sb.get_current_url()
+            update_ui(f"📖 **Step 4:** Blog (`{blog_domain}`) — **Step {step_num}/3**...")
 
             human_activity()
 
-            # 1. Click #j-start ("Click to verify" / "Generate Link") if visible
-            if sb.is_element_visible("#j-start"):
+            # 1. Click #j-start (top button: "Click to verify" / etc.) if visible
+            for _ in range(3):
+                if not sb.is_element_visible("#j-start"):
+                    break
                 try:
                     sb.scroll_to("#j-start")
                     sb.sleep(0.3)
@@ -420,13 +432,12 @@ def run_shrinki_bypass():
                         sb.js_click("#j-start")
                     except Exception:
                         pass
-
                 sb.sleep(0.8)
                 main_handle = close_other_tabs(main_handle)
 
-            # 2. Wait safely for #j-next to unlock (disabled removed)
+            # 2. Wait for ~10s server countdown (handling any Protect Mode Turnstile)
             next_unlocked = False
-            for wait_tick in range(30):
+            for wait_tick in range(35):
                 try:
                     is_ready = sb.execute_script(
                         "var el = document.getElementById('j-next'); return !!(el && !el.disabled && el.offsetParent !== null);"
@@ -464,41 +475,80 @@ def run_shrinki_bypass():
                 update_ui(f"❌ Timed out waiting for `Continue Next` on Blog Step {step_num}.", is_done=True)
                 return
 
-            # 3. Click #j-next ("Continue Next")
+            # 3. Click the middle "Continue…" jump button (.smg-jump a) if visible
+            if sb.is_element_visible(".smg-jump a, [data-smg-reveal] a"):
+                try:
+                    sb.scroll_to(".smg-jump a, [data-smg-reveal] a")
+                    sb.sleep(0.3)
+                    sb.click(".smg-jump a, [data-smg-reveal] a")
+                except Exception:
+                    try:
+                        sb.js_click(".smg-jump a, [data-smg-reveal] a")
+                    except Exception:
+                        pass
+                sb.sleep(0.6)
+                main_handle = close_other_tabs(main_handle)
+
+            # 4. Click #j-next ("Continue Next" / etc.) and verify transition ONLY on main_handle
             update_ui(f"🖱️ **Step 4 (Step {step_num}/3):** Clicking `Continue Next`...")
-            try:
-                sb.scroll_to("#j-next")
-                sb.sleep(0.4)
-                human_activity()
-                sb.click("#j-next")
-            except Exception:
+            transitioned = False
+
+            for click_try in range(1, 5):
                 try:
-                    sb.js_click("#j-next")
+                    sb.scroll_to("#j-next")
+                    sb.sleep(0.4)
+                    human_activity()
+                    sb.click("#j-next")
                 except Exception:
-                    pass
+                    try:
+                        sb.js_click("#j-next")
+                    except Exception:
+                        pass
 
-            sb.sleep(2.5)
+                sb.sleep(1.5)
+                # Close any popup ad tabs like srchtopdeals.com / hai8g.com WITHOUT switching main_handle!
+                main_handle = close_other_tabs(main_handle)
 
-            left_blog = False
-            for h in list(sb.driver.window_handles):
-                try:
-                    sb.driver.switch_to.window(h)
-                    curr = sb.get_current_url()
-                    if curr.startswith("http") and "hai8g" not in curr and blog_domain not in curr and not sb.is_element_present("#j-journey"):
-                        main_handle = h
-                        left_blog = True
-                        break
-                except Exception:
-                    pass
+                # Poll up to 10s for main_handle to advance to next step or leave the blog
+                for _ in range(20):
+                    try:
+                        ready = sb.execute_script("return document.readyState")
+                        curr_step_now = safe_attr("#j-journey", "data-step")
+                        curr_url_now = sb.get_current_url()
 
-            main_handle = close_other_tabs(main_handle)
-            if left_blog:
+                        if ready == "complete":
+                            if not sb.is_element_present("#j-journey"):
+                                transitioned = True
+                                break
+                            if curr_step_now and curr_step_now != step_num:
+                                transitioned = True
+                                break
+                            if curr_url_now != prev_url and curr_step_now:
+                                transitioned = True
+                                break
+                    except Exception:
+                        pass
+                    sb.sleep(0.5)
+
+                if transitioned:
+                    break
+
+                # Fallback: submit #j-next-form directly if ad overlay swallowed normal clicks
+                if click_try >= 2 and sb.is_element_present("#j-next-form"):
+                    try:
+                        sb.execute_script("document.getElementById('j-next-form').submit();")
+                    except Exception:
+                        pass
+
+            if not sb.is_element_present("#j-journey") and not sb.is_element_present("#j-next"):
+                print("✅ Completed Step 3 of blog! On final page.")
                 break
 
         # ==========================================
         # STEP 5: Save 3rd & Final Page HTML + Screenshot
         # ==========================================
         sb.sleep(3)
+        main_handle = close_other_tabs(main_handle)
         final_url = sb.get_current_url()
         final_title = sb.get_title()
 
