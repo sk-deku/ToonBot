@@ -35,11 +35,13 @@ jobs:
           CACHED_JSON: ${{ github.event.inputs.cached_json }}
           BOT_TOKEN: ${{ github.event.inputs.bot_token }}
         run: |
-          python3 -c '
+          python3 - << 'EOF'
           import os, json, urllib.request
+
           links = json.loads(os.environ.get("LINKS_JSON") or "[]")
           cached = json.loads(os.environ.get("CACHED_JSON") or "[]")
           indices = list(range(len(links)))
+
           with open(os.environ["GITHUB_OUTPUT"], "a") as f:
               f.write(f"indices={json.dumps(indices)}\n")
               f.write(f"has_links={str(len(links) > 0).lower()}\n")
@@ -49,20 +51,29 @@ jobs:
           season = ref.get("season", "1")
           ep = int(ref.get("episode", 1))
           q_list = ", ".join([l.get("quality", "?") for l in links])
+
           msg = (
               f"🎬 {anime}\n┈┈┈┈┈┈┈┈┈\n📺 Season {season} • Episode {ep:02d}\n\n"
               f"⚡ **Running {len(links)} qualities in parallel on separate Cloud VMs:**\n"
               f"🎞 `{q_list}`\n\n"
               f"⏳ *Bypassing simultaneously...*"
           )
+          bot_token = os.environ["BOT_TOKEN"]
           req = urllib.request.Request(
-              f"https://api.telegram.org/bot{os.environ[\"BOT_TOKEN\"]}/editMessageText",
-              data=json.dumps({"chat_id": os.environ["CHAT_ID"], "message_id": os.environ["MESSAGE_ID"], "text": msg, "disable_web_page_preview": True}).encode(),
-              headers={"Content-Type": "application/json"}
+              f"https://api.telegram.org/bot{bot_token}/editMessageText",
+              data=json.dumps({
+                  "chat_id": os.environ["CHAT_ID"],
+                  "message_id": os.environ["MESSAGE_ID"],
+                  "text": msg,
+                  "disable_web_page_preview": True,
+              }).encode(),
+              headers={"Content-Type": "application/json"},
           )
-          try: urllib.request.urlopen(req, timeout=10)
-          except Exception: pass
-          '
+          try:
+              urllib.request.urlopen(req, timeout=10)
+          except Exception:
+              pass
+          EOF
 
   # 2. Spawn 1 dedicated Cloud VM per quality simultaneously
   bypass:
