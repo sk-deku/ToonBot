@@ -512,7 +512,7 @@ def bypass_one():
                 break
 
         # ==========================================
-        # STEP 5: Click Get Link -> Pass Toonworld /verify/ -> Extract HubCloud / Filepress
+        # STEP 5: Click Get Link -> Pass Toonworld /verify/ -> Extract HubCloud / Filepress / GDFlix
         # ==========================================
         snap("step5_final_page_entered")
 
@@ -524,7 +524,7 @@ def bypass_one():
             return
 
         get_link_ready = False
-        for _ in range(40):  # Wait up to 20s for countdown (#timer)
+        for _ in range(40):
             try:
                 ready = sb.execute_script("""
                     var a = document.querySelector('a.get-link');
@@ -545,9 +545,11 @@ def bypass_one():
             return
 
         snap("step5_getlink_unlocked")
+        verify_href = safe_attr("a.get-link", "href") or ""
+        print(f"[{quality}] Unlocked a.get-link href = {verify_href}")
 
         target_hosts = (
-            "hubcloud", "filepress", "appdrive", "gdflix", "vcloud",
+            "hubcloud", "filepress", "gdflix", "appdrive", "vcloud",
             "gofile", "drive.google", "mega.nz", "mediafire", "pixeldrain", "gdtot"
         )
         ad_keywords = (
@@ -555,36 +557,33 @@ def bypass_one():
             "doubleclick", "googleads", "popads", "adsterra"
         )
 
+        # Prevent slow target/ad tabs from stalling WebDriver
+        sb.driver.set_page_load_timeout(12)
+
         final_dest = None
+        after_click_snapped = False
         verify_snapped = False
 
-        # Always CLICK a.get-link (do NOT grab href directly before clicking!)
-        for click_attempt in range(1, 5):
+        for click_attempt in range(1, 4):
+            print(f"[{quality}] Step 5 click attempt {click_attempt}/3")
             try:
-                sb.scroll_to("a.get-link")
-                sb.sleep(0.2)
                 if click_attempt == 1:
-                    sb.click("a.get-link")
-                else:
+                    # Non-blocking JS click triggers navigation without hanging WebDriver
                     sb.js_click("a.get-link")
-            except Exception:
-                try:
-                    sb.js_click("a.get-link")
-                except Exception:
-                    pass
-
-            if click_attempt >= 3 and sb.is_element_present("#go-link"):
-                try:
+                elif click_attempt == 2 and verify_href.startswith("http"):
+                    # Direct JS redirect to /verify/ URL if ad overlay intercepted click
+                    sb.execute_script(f"window.location.href = '{verify_href}';")
+                elif sb.is_element_present("#go-link"):
                     sb.execute_script("document.getElementById('go-link').submit();")
-                except Exception:
-                    pass
+            except Exception as e:
+                print(f"[{quality}] Step 5 click warning: {e}")
 
-            # Poll all windows up to 15s for /verify/ -> HubCloud / Filepress redirect
+            # Poll up to 15s for /verify/ -> HubCloud / Filepress / GDFlix
             for tick in range(30):
                 sb.sleep(0.5)
                 handles = list(sb.driver.window_handles)
 
-                # 1. Check EVERY open window/tab for HubCloud / Filepress
+                # 1. Check EVERY open tab for HubCloud / Filepress / GDFlix
                 for h in handles:
                     try:
                         sb.driver.switch_to.window(h)
@@ -601,7 +600,11 @@ def bypass_one():
                 if final_dest:
                     break
 
-                # 2. If a window is on Toonworld /verify/, keep it focused and check for buttons/links
+                if not after_click_snapped and tick == 4:
+                    after_click_snapped = True
+                    snap("step5_after_getlink_click", save_html=True)
+
+                # 2. Check if on Toonworld /verify/
                 verify_handle = None
                 for h in list(sb.driver.window_handles):
                     try:
@@ -614,7 +617,6 @@ def bypass_one():
                                 verify_snapped = True
                                 snap("step5_toonworld_verify", save_html=True)
 
-                            # Check if /verify/ page has direct HubCloud/Filepress link or Continue button
                             for host_sel in ['a[href*="hubcloud"]', 'a[href*="filepress"]', 'a[href*="gdflix"]', 'a[href*="appdrive"]']:
                                 h_href = safe_attr(host_sel, "href")
                                 if h_href and h_href.startswith("http"):
@@ -626,7 +628,7 @@ def bypass_one():
                             for v_btn in ['button:contains("Continue")', 'a:contains("Continue")', 'a:contains("Download")', 'button:contains("Verify")']:
                                 if sb.is_element_visible(v_btn):
                                     try:
-                                        sb.click(v_btn)
+                                        sb.js_click(v_btn)
                                     except Exception:
                                         pass
                                     break
@@ -653,7 +655,7 @@ def bypass_one():
                 if main_handle in sb.driver.window_handles:
                     sb.driver.switch_to.window(main_handle)
 
-                # 4. Fallback: if main_handle itself redirected to a clean unknown filehost after tick >= 10
+                # 4. Fallback: clean unknown filehost after 5s
                 if tick >= 10:
                     try:
                         curr_m = sb.get_current_url()
@@ -680,7 +682,7 @@ def bypass_one():
             snap("step5_final_redirect_failed", save_html=True)
             save_result(quality, target_url, status="❌ Final redirect failed")
 
-
+            
 if __name__ == "__main__":
     try:
         bypass_one()
