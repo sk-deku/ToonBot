@@ -615,7 +615,7 @@ def bypass_one():
                                 snap("step5_toonworld_verify", save_html=True)
 
                             # Check if /verify/ page has direct HubCloud/Filepress link or Continue button
-                            for host_sel in ['a[href*="hubcloud"]', 'a[href*="filepress"]', 'a[href*="appdrive"]']:
+                            for host_sel in ['a[href*="hubcloud"]', 'a[href*="filepress"]', 'a[href*="gdflix"]', 'a[href*="appdrive"]']:
                                 h_href = safe_attr(host_sel, "href")
                                 if h_href and h_href.startswith("http"):
                                     final_dest = h_href

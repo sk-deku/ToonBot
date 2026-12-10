@@ -1,5 +1,6 @@
 import os
 import json
+import html
 import requests
 from pymongo import MongoClient
 
@@ -22,7 +23,6 @@ anime = ref_data.get("anime_name", "Unknown")
 season = ref_data.get("season", "1")
 episode = int(ref_data.get("episode", 1))
 
-# Load parallel results produced by each matrix VM
 results_by_idx = {}
 for idx in range(len(links_data)):
     path = f"results/result_{idx}.json"
@@ -37,31 +37,42 @@ for idx in range(len(links_data)):
             "status": "❌ VM Failed / Timed Out",
         }
 
-msg = f"🎬 {anime}\n┈┈┈┈┈┈┈┈┈\n📺 Season {season} • Episode {episode:02d}\n\n"
+e_anime = html.escape(str(anime))
+e_season = html.escape(str(season))
+
+msg = f"🎬 <b>{e_anime}</b>\n┈┈┈┈┈┈┈┈┈\n📺 Season {e_season} • Episode {episode:02d}\n\n"
 
 for c in cached_data:
-    msg += f"🎞 {c['quality']}\n"
-    msg += f"└ 🔗 [Source]({c['initial_url']})\n"
-    msg += f"└ 📥 Bypassed - `{c['final_url']}`\n\n"
+    e_q = html.escape(str(c["quality"]))
+    e_src = html.escape(str(c["initial_url"]), quote=True)
+    e_fin = html.escape(str(c["final_url"]))
+    msg += f"🎞 {e_q}\n"
+    msg += f'└ 🔗 <a href="{e_src}">Source</a>\n'
+    msg += f"└ 📥 Bypassed - {e_fin}\n\n"
 
 for idx in range(len(links_data)):
     r = results_by_idx[idx]
-    msg += f"🎞 {r['quality']}\n"
-    msg += f"└ 🔗 [Source]({r['url']})\n"
+    e_q = html.escape(str(r["quality"]))
+    e_src = html.escape(str(r["url"]), quote=True)
+    msg += f"🎞 {e_q}\n"
+    msg += f'└ 🔗 <a href="{e_src}">Source</a>\n'
     if r.get("final_url"):
-        msg += f"└ 📥 Bypassed - `{r['final_url']}`\n\n"
+        e_fin = html.escape(str(r["final_url"]))
+        msg += f"└ 📥 Bypassed - {e_fin}\n\n"
     else:
-        msg += f"└ 🔄 *{r['status']}*\n\n"
+        e_stat = html.escape(str(r["status"]))
+        msg += f"└ 🔄 <i>{e_stat}</i>\n\n"
 
-msg += "━━━━━━━━━━━━━━\n🏁 **PROCESS COMPLETED**"
+msg += "━━━━━━━━━━━━━━\n🏁 <b>PROCESS COMPLETED</b>"
 
-# 1. Update Telegram Message
+# 1. Update Telegram Message (HTML Parse Mode)
 requests.post(
     f"https://api.telegram.org/bot{BOT_TOKEN}/editMessageText",
     json={
         "chat_id": CHAT_ID,
         "message_id": MESSAGE_ID,
         "text": msg,
+        "parse_mode": "HTML",
         "disable_web_page_preview": True,
     },
     timeout=10,
@@ -85,13 +96,14 @@ if MONGO_URI and MONGO_URI.strip():
                 upsert=True,
             )
 
-# 3. Post to Log Channel
+# 3. Post to Log Channel (HTML Parse Mode)
 if LOG_CHANNEL and LOG_CHANNEL.strip():
     requests.post(
         f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage",
         json={
             "chat_id": LOG_CHANNEL,
             "text": msg,
+            "parse_mode": "HTML",
             "disable_web_page_preview": True,
         },
         timeout=10,

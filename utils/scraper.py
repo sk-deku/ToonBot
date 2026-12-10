@@ -64,13 +64,14 @@ async def get_episodes(anime_url: str):
             return episodes
 
 async def get_direct_links(episode_url: str):
-    """Parses JSON cleanly to grab the exact qualities and hosts requested."""
+    """Parses JSON cleanly to grab requested qualities and HubCloud -> Filepress -> GDFlix hosts."""
     async with aiohttp.ClientSession(headers=headers) as session:
         async with session.get(episode_url) as response:
             html = await response.text()
             
             match = re.search(r'window\.__PROPS__\s*=\s*(\{.*?\});', html)
-            if not match: return []
+            if not match:
+                return []
                 
             data = json.loads(match.group(1))
             encodes = data.get("data", {}).get("data", {}).get("encodes", [])
@@ -83,28 +84,41 @@ async def get_direct_links(episode_url: str):
                             return enc
                 return None
                 
-            # Qualities Target Mapping
             targets = [
                 get_encode(["480p x264"]),
                 get_encode(["720p HEVC 10bit", "720p x264"]),
                 get_encode(["1080p HEVC 10bit", "1080p x264"])
             ]
+
+            host_priority = ["hubcloud", "filepress", "gdflix"]
             
             for enc in targets:
-                if not enc: continue
+                if not enc:
+                    continue
                 
                 quality_name = enc.get("readable", {}).get("codec")
                 files = enc.get("files", [])
                 
-                # Priority mapping: HubCloud first, Filepress second
-                target_file = next((f for f in files if f.get("host") == "HubCloud"), None)
-                if not target_file:
-                    target_file = next((f for f in files if f.get("host") == "Filepress"), None)
+                # Priority mapping: HubCloud -> Filepress -> GDFlix
+                target_file = None
+                for preferred in host_priority:
+                    target_file = next(
+                        (
+                            f for f in files
+                            if preferred in (f.get("host") or "").lower()
+                            or preferred in (f.get("short") or "").lower()
+                        ),
+                        None
+                    )
+                    if target_file:
+                        break
                 
-                if target_file:
+                if target_file and target_file.get("link"):
+                    raw_link = target_file.get("link")
+                    full_url = raw_link if raw_link.startswith("http") else f"https://archive.toonworld4all.me{raw_link}"
                     selected_links.append({
                         "quality": quality_name,
-                        "url": "https://archive.toonworld4all.me" + target_file.get("link")
+                        "url": full_url
                     })
                     
             return selected_links

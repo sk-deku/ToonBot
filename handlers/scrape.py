@@ -8,6 +8,8 @@ from keyboards import search_results_keyboard, confirm_anime_keyboard, cache_dec
 from utils.github import trigger_bypass_action
 from utils.db import get_cached_episode, save_bypassed_link
 import config
+import html
+from pyrogram.enums import ParseMode
 import uuid
 
 # ==========================================
@@ -180,14 +182,19 @@ async def execute_scraping_process(client: Client, user_id: int, state: dict, va
                     missing_links.append(link)
 
             if not missing_links:
-                msg_text = f"🎬 {anime_name}\n┈┈┈┈┈┈┈┈┈\n📺 Season {season} • Episode {ep_num:02d}\n\n"
+                e_anime = html.escape(str(anime_name))
+                e_season = html.escape(str(season))
+                msg_text = f"🎬 <b>{e_anime}</b>\n┈┈┈┈┈┈┈┈┈\n📺 Season {e_season} • Episode {ep_num:02d}\n\n"
                 for c in cached_links_list:
-                    msg_text += f"🎞 {c['quality']}\n└ 🔗 [Source]({c['initial_url']})\n└ 📥 Bypassed - `{c['final_url']}`\n\n"
-                msg_text += "━━━━━━━━━━━━━━\n⚡ *(Loaded instantly from Database)*"
-                
-                await client.send_message(user_id, msg_text, disable_web_page_preview=True)
+                    e_q = html.escape(str(c["quality"]))
+                    e_src = html.escape(str(c["initial_url"]), quote=True)
+                    e_fin = html.escape(str(c["final_url"]))
+                    msg_text += f"🎞 {e_q}\n└ 🔗 <a href=\"{e_src}\">Source</a>\n└ 📥 Bypassed - {e_fin}\n\n"
+                msg_text += "━━━━━━━━━━━━━━\n⚡ <i>(Loaded instantly from Database)</i>"
+
+                await client.send_message(user_id, msg_text, parse_mode=ParseMode.HTML, disable_web_page_preview=True)
                 if config.LOG_CHANNEL:
-                    await client.send_message(int(config.LOG_CHANNEL), msg_text, disable_web_page_preview=True)
+                    await client.send_message(int(config.LOG_CHANNEL), msg_text, parse_mode=ParseMode.HTML, disable_web_page_preview=True)
             else:
                 msg = await client.send_message(
                     user_id, 
