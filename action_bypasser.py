@@ -72,6 +72,24 @@ def bypass_one():
         sb.driver.set_page_load_timeout(20)
         sb.maximize_window()
 
+        snap_counter = [0]
+
+        def snap(label, save_html=False):
+            """Saves numbered screenshot (and optional HTML) at each step."""
+            snap_counter[0] += 1
+            prefix = f"screenshots/q{QUALITY_INDEX}_{snap_counter[0]:02d}_{label}"
+            try:
+                sb.save_screenshot(f"{prefix}.png")
+                print(f"📸 Saved {prefix}.png | URL: {sb.get_current_url()}")
+            except Exception as e:
+                print(f"Screenshot warning ({label}): {e}")
+            if save_html:
+                try:
+                    with open(f"{prefix}.html", "w", encoding="utf-8") as f:
+                        f.write(sb.get_page_source())
+                except Exception:
+                    pass
+
         def safe_attr(selector, attr):
             try:
                 el = sb.find_element(selector, timeout=1)
@@ -120,7 +138,7 @@ def bypass_one():
                 return False
 
         # ==========================================
-        # STEP 1: Reach shrinki.cc from Toonworld (Fast retries)
+        # STEP 1: Reach shrinki.cc from Toonworld
         # ==========================================
         max_retries = 6
         main_handle = None
@@ -133,14 +151,17 @@ def bypass_one():
                     sb.uc_open_with_reconnect(target_url, reconnect_time=3)
                 else:
                     sb.open(target_url)
-            except Exception:
-                pass
+            except Exception as e:
+                print(f"Open warning: {e}")
 
             main_handle = close_other_tabs()
+            if attempt == 1:
+                snap("step1_toonworld_opened")
+
             clicked_manual = False
             clicked_continue = False
 
-            for _ in range(20):  # 10s max per attempt
+            for _ in range(20):
                 handles = list(sb.driver.window_handles)
                 if not handles:
                     break
@@ -166,6 +187,7 @@ def bypass_one():
 
                 curr_main = sb.get_current_url()
                 if curr_main.startswith("http") and "toonworld4all" not in curr_main and TARGET_DOMAIN not in curr_main:
+                    print(f"[{quality}] Landed on other shortener: {urlparse(curr_main).netloc}")
                     break
 
                 if not clicked_manual:
@@ -196,18 +218,19 @@ def bypass_one():
 
             if landed_url:
                 main_handle = close_other_tabs(main_handle)
+                snap("step1_landed_shrinki")
                 break
             close_other_tabs()
 
         if not landed_url:
-            sb.save_screenshot(f"screenshots/fail_step1_{QUALITY_INDEX}.png")
+            snap("step1_failed", save_html=True)
             save_result(quality, target_url, status=f"❌ Failed to reach {TARGET_DOMAIN}")
             return
 
         # ==========================================
         # STEP 2: Pass Cloudflare Interstitial (If Shown)
         # ==========================================
-        for _ in range(4):
+        for cf_i in range(4):
             try:
                 title = sb.get_title().lower()
             except Exception:
@@ -225,17 +248,20 @@ def bypass_one():
                 sb.sleep(1.5)
                 continue
 
+            snap(f"step2_interstitial_before_{cf_i+1}")
             try:
                 sb.uc_gui_click_captcha()
             except Exception:
                 pass
             sb.sleep(3)
             main_handle = close_other_tabs(main_handle)
+            snap(f"step2_interstitial_after_{cf_i+1}")
 
         try:
             sb.wait_for_element_present("#invisibleCaptchaShortlink", timeout=12)
+            snap("step2_shrinkme_first_page")
         except Exception:
-            sb.save_screenshot(f"screenshots/fail_interstitial_{QUALITY_INDEX}.png")
+            snap("step2_interstitial_failed", save_html=True)
             save_result(quality, target_url, status="❌ Stuck on CF Interstitial")
             return
 
@@ -244,9 +270,10 @@ def bypass_one():
         # ==========================================
         continue_btn = "#invisibleCaptchaShortlink"
         sb.sleep(2)
+        snap("step3_turnstile_before")
 
         token_solved = False
-        for _ in range(3):  # Max 3 fast attempts
+        for t_i in range(3):
             if is_shrinkme_cf_solved():
                 token_solved = True
                 break
@@ -266,19 +293,22 @@ def bypass_one():
                     break
                 continue
 
-            for _ in range(16):  # Poll up to 8s
+            for _ in range(16):
                 if is_shrinkme_cf_solved():
                     token_solved = True
                     break
                 sb.sleep(0.5)
 
+            snap(f"step3_turnstile_attempt_{t_i+1}")
             if token_solved:
                 break
 
         if not token_solved:
-            sb.save_screenshot(f"screenshots/fail_turnstile_{QUALITY_INDEX}.png")
+            snap("step3_turnstile_failed", save_html=True)
             save_result(quality, target_url, status="❌ Failed ShrinkMe Turnstile")
             return
+
+        snap("step3_turnstile_solved")
 
         try:
             sb.wait_for_attribute_not_present(continue_btn, "disabled", timeout=8)
@@ -330,6 +360,7 @@ def bypass_one():
 
             if blog_url:
                 main_handle = close_other_tabs(main_handle)
+                snap("step3_entered_blog")
                 break
 
             if click_attempt >= 2 and sb.is_element_present("#link-view"):
@@ -339,7 +370,7 @@ def bypass_one():
                     pass
 
         if not blog_url:
-            sb.save_screenshot(f"screenshots/fail_blog_enter_{QUALITY_INDEX}.png")
+            snap("step3_blog_enter_failed", save_html=True)
             save_result(quality, target_url, status="❌ Failed to enter Blog")
             return
 
@@ -363,6 +394,7 @@ def bypass_one():
 
             step_num = safe_attr("#j-journey", "data-step") or str(j_loop)
             prev_url = sb.get_current_url()
+            snap(f"step4_blog_{step_num}_start")
 
             sb.sleep(1.5)
             human_activity()
@@ -383,6 +415,8 @@ def bypass_one():
                 sb.sleep(0.8)
                 main_handle = close_other_tabs(main_handle)
 
+            snap(f"step4_blog_{step_num}_after_jstart")
+
             next_unlocked = False
             for wait_tick in range(25):
                 try:
@@ -396,6 +430,7 @@ def bypass_one():
                     pass
 
                 if sb.is_element_visible('iframe[src*="challenges.cloudflare.com"]'):
+                    snap(f"step4_blog_{step_num}_protect_turnstile")
                     try:
                         sb.uc_gui_click_captcha()
                     except Exception:
@@ -411,9 +446,11 @@ def bypass_one():
                 sb.sleep(1)
 
             if not next_unlocked:
-                sb.save_screenshot(f"screenshots/fail_blog_step_{step_num}_{QUALITY_INDEX}.png")
+                snap(f"step4_blog_{step_num}_timeout", save_html=True)
                 save_result(quality, target_url, status=f"❌ Timeout on Blog Step {step_num}")
                 return
+
+            snap(f"step4_blog_{step_num}_jnext_unlocked")
 
             if sb.is_element_visible(".smg-jump a, [data-smg-reveal] a"):
                 try:
@@ -470,21 +507,24 @@ def bypass_one():
                 if transitioned:
                     break
 
+            snap(f"step4_blog_{step_num}_after_jnext")
             if not sb.is_element_present("#j-journey") and blog_domain not in sb.get_current_url():
                 break
 
         # ==========================================
         # STEP 5: Final ShrinkMe Timer -> Extract HubCloud / Filepress Link
         # ==========================================
+        snap("step5_final_page_entered")
+
         try:
             sb.wait_for_element_present("a.get-link", timeout=12)
         except Exception:
-            sb.save_screenshot(f"screenshots/fail_no_getlink_{QUALITY_INDEX}.png")
+            snap("step5_no_getlink", save_html=True)
             save_result(quality, target_url, status="❌ Get Link missing")
             return
 
         get_link_ready = False
-        for _ in range(40):  # 20s max
+        for _ in range(40):
             try:
                 ready = sb.execute_script("""
                     var a = document.querySelector('a.get-link');
@@ -500,9 +540,11 @@ def bypass_one():
             sb.sleep(0.5)
 
         if not get_link_ready:
-            sb.save_screenshot(f"screenshots/fail_getlink_timer_{QUALITY_INDEX}.png")
+            snap("step5_getlink_timer_stuck", save_html=True)
             save_result(quality, target_url, status="❌ Get Link timer stuck")
             return
+
+        snap("step5_getlink_unlocked")
 
         href_now = safe_attr("a.get-link", "href") or ""
         if href_now.startswith("http") and TARGET_DOMAIN not in href_now and "shrinkme" not in href_now.lower():
@@ -545,9 +587,10 @@ def bypass_one():
                 break
 
         if final_dest:
+            snap("step5_final_destination")
             save_result(quality, target_url, final_url=final_dest, status="✅ Extracted!")
         else:
-            sb.save_screenshot(f"screenshots/fail_final_redirect_{QUALITY_INDEX}.png")
+            snap("step5_final_redirect_failed", save_html=True)
             save_result(quality, target_url, status="❌ Final redirect failed")
 
 
