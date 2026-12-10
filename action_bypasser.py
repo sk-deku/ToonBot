@@ -512,7 +512,7 @@ def bypass_one():
                 break
 
         # ==========================================
-        # STEP 5: Final ShrinkMe Timer -> Extract HubCloud / Filepress Link
+        # STEP 5: Click Get Link -> Pass Toonworld /verify/ -> Extract HubCloud / Filepress
         # ==========================================
         snap("step5_final_page_entered")
 
@@ -524,7 +524,7 @@ def bypass_one():
             return
 
         get_link_ready = False
-        for _ in range(40):
+        for _ in range(40):  # Wait up to 20s for countdown (#timer)
             try:
                 ready = sb.execute_script("""
                     var a = document.querySelector('a.get-link');
@@ -546,12 +546,19 @@ def bypass_one():
 
         snap("step5_getlink_unlocked")
 
-        href_now = safe_attr("a.get-link", "href") or ""
-        if href_now.startswith("http") and TARGET_DOMAIN not in href_now and "shrinkme" not in href_now.lower():
-            save_result(quality, target_url, final_url=href_now, status="✅ Extracted!")
-            return
+        target_hosts = (
+            "hubcloud", "filepress", "appdrive", "gdflix", "vcloud",
+            "gofile", "drive.google", "mega.nz", "mediafire", "pixeldrain", "gdtot"
+        )
+        ad_keywords = (
+            "hai8g", "srchtopdeals", "dd133", "adsboosters",
+            "doubleclick", "googleads", "popads", "adsterra"
+        )
 
         final_dest = None
+        verify_snapped = False
+
+        # Always CLICK a.get-link (do NOT grab href directly before clicking!)
         for click_attempt in range(1, 5):
             try:
                 sb.scroll_to("a.get-link")
@@ -572,16 +579,96 @@ def bypass_one():
                 except Exception:
                     pass
 
-            for _ in range(20):
+            # Poll all windows up to 15s for /verify/ -> HubCloud / Filepress redirect
+            for tick in range(30):
                 sb.sleep(0.5)
-                main_handle = close_other_tabs(main_handle)
-                try:
-                    curr = sb.get_current_url()
-                    if curr.startswith("http") and TARGET_DOMAIN not in curr and "shrinkme" not in curr.lower():
-                        final_dest = curr
-                        break
-                except Exception:
-                    pass
+                handles = list(sb.driver.window_handles)
+
+                # 1. Check EVERY open window/tab for HubCloud / Filepress
+                for h in handles:
+                    try:
+                        sb.driver.switch_to.window(h)
+                        curr = sb.get_current_url()
+                        low = curr.lower()
+
+                        if any(host in low for host in target_hosts):
+                            main_handle = h
+                            final_dest = curr
+                            break
+                    except Exception:
+                        pass
+
+                if final_dest:
+                    break
+
+                # 2. If a window is on Toonworld /verify/, keep it focused and check for buttons/links
+                verify_handle = None
+                for h in list(sb.driver.window_handles):
+                    try:
+                        sb.driver.switch_to.window(h)
+                        curr = sb.get_current_url()
+                        if "toonworld4all" in curr:
+                            verify_handle = h
+                            main_handle = h
+                            if not verify_snapped and "/verify/" in curr:
+                                verify_snapped = True
+                                snap("step5_toonworld_verify", save_html=True)
+
+                            # Check if /verify/ page has direct HubCloud/Filepress link or Continue button
+                            for host_sel in ['a[href*="hubcloud"]', 'a[href*="filepress"]', 'a[href*="appdrive"]']:
+                                h_href = safe_attr(host_sel, "href")
+                                if h_href and h_href.startswith("http"):
+                                    final_dest = h_href
+                                    break
+                            if final_dest:
+                                break
+
+                            for v_btn in ['button:contains("Continue")', 'a:contains("Continue")', 'a:contains("Download")', 'button:contains("Verify")']:
+                                if sb.is_element_visible(v_btn):
+                                    try:
+                                        sb.click(v_btn)
+                                    except Exception:
+                                        pass
+                                    break
+                            break
+                    except Exception:
+                        pass
+
+                if final_dest:
+                    break
+
+                # 3. Close obvious ad popup tabs (keep shrinki & toonworld4all tabs)
+                for h in list(sb.driver.window_handles):
+                    if h != main_handle and h != verify_handle:
+                        try:
+                            sb.driver.switch_to.window(h)
+                            h_low = sb.get_current_url().lower()
+                            if any(ad in h_low for ad in ad_keywords) or (
+                                "shrinki" not in h_low and "shrinkme" not in h_low and "toonworld4all" not in h_low and not any(host in h_low for host in target_hosts)
+                            ):
+                                sb.driver.close()
+                        except Exception:
+                            pass
+
+                if main_handle in sb.driver.window_handles:
+                    sb.driver.switch_to.window(main_handle)
+
+                # 4. Fallback: if main_handle itself redirected to a clean unknown filehost after tick >= 10
+                if tick >= 10:
+                    try:
+                        curr_m = sb.get_current_url()
+                        m_low = curr_m.lower()
+                        if (
+                            curr_m.startswith("http")
+                            and TARGET_DOMAIN not in m_low
+                            and "shrinkme" not in m_low
+                            and "toonworld4all" not in m_low
+                            and not any(ad in m_low for ad in ad_keywords)
+                        ):
+                            final_dest = curr_m
+                            break
+                    except Exception:
+                        pass
 
             if final_dest:
                 break
