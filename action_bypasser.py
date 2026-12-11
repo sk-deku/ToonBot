@@ -378,6 +378,7 @@ def bypass_one():
         # STEP 4: Solve All 3 Journey Steps on Blog (#j-journey)
         # ==========================================
         blog_domain = urlparse(blog_url).netloc
+        sb.driver.set_page_load_timeout(10)
 
         for j_loop in range(1, 6):
             for _ in range(14):
@@ -456,7 +457,7 @@ def bypass_one():
                 try:
                     sb.scroll_to(".smg-jump a, [data-smg-reveal] a")
                     sb.sleep(0.2)
-                    sb.click(".smg-jump a, [data-smg-reveal] a")
+                    sb.js_click(".smg-jump a, [data-smg-reveal] a")
                 except Exception:
                     pass
                 sb.sleep(0.4)
@@ -464,15 +465,18 @@ def bypass_one():
 
             transitioned = False
             for click_try in range(1, 5):
-                curr_step_check = safe_attr("#j-journey", "data-step")
-                curr_url_check = sb.get_current_url()
-                if (curr_step_check and curr_step_check != step_num) or (not sb.is_element_present("#j-journey") and blog_domain not in curr_url_check):
-                    transitioned = True
-                    break
+                try:
+                    curr_step_check = sb.execute_script("var e=document.getElementById('j-journey');return e?e.getAttribute('data-step'):null;")
+                    curr_url_check = sb.get_current_url()
+                    if (curr_step_check and curr_step_check != step_num) or (not curr_step_check and blog_domain not in curr_url_check):
+                        transitioned = True
+                        break
+                except Exception:
+                    pass
 
                 try:
                     sb.scroll_to("#j-next")
-                    sb.sleep(0.3)
+                    sb.sleep(0.2)
                     human_activity()
                     if click_try == 1:
                         sb.click("#j-next")
@@ -489,12 +493,12 @@ def bypass_one():
 
                 for _ in range(16):
                     try:
-                        curr_step_now = safe_attr("#j-journey", "data-step")
+                        curr_step_now = sb.execute_script("var e=document.getElementById('j-journey');return e?e.getAttribute('data-step'):null;")
                         curr_url_now = sb.get_current_url()
                         if curr_step_now and curr_step_now != step_num:
                             transitioned = True
                             break
-                        if not sb.is_element_present("#j-journey") and curr_url_now != prev_url:
+                        if not curr_step_now and curr_url_now != prev_url:
                             transitioned = True
                             break
                         if TARGET_DOMAIN in curr_url_now or "shrinkme" in curr_url_now.lower():
@@ -512,7 +516,7 @@ def bypass_one():
                 break
 
         # ==========================================
-        # STEP 5: Click Get Link -> Pass Toonworld /verify/ -> Extract HubCloud / Filepress / GDFlix
+        # STEP 5: Click Get Link -> Wait for /verify/ -> Confirm HubCloud / Filepress / GDFlix
         # ==========================================
         snap("step5_final_page_entered")
 
@@ -557,143 +561,121 @@ def bypass_one():
             "doubleclick", "googleads", "popads", "adsterra"
         )
 
-        sb.driver.set_page_load_timeout(12)
+        # Click a.get-link ONCE cleanly (real click first, js_click fallback)
+        try:
+            sb.scroll_to("a.get-link")
+            sb.sleep(0.2)
+            sb.click("a.get-link")
+        except Exception:
+            try:
+                sb.js_click("a.get-link")
+            except Exception as e:
+                print(f"[{quality}] Get Link click warning: {e}")
 
         final_dest = None
-        after_click_snapped = False
+        seen_urls = set()
         verify_snapped = False
-        left_shrinki = False
 
-        for click_attempt in range(1, 4):
-            # NEVER re-click or re-open verify_href if browser ALREADY left shrinki.cc (token is 1-time!)
-            if left_shrinki:
-                break
+        # Poll up to 25s for /verify/ to load the final HubCloud / Filepress / GDFlix link
+        for tick in range(50):
+            sb.sleep(0.5)
+            handles = list(sb.driver.window_handles)
 
-            print(f"[{quality}] Step 5 click attempt {click_attempt}/3")
-            try:
-                if click_attempt == 1:
-                    sb.js_click("a.get-link")
-                elif click_attempt == 2 and verify_href.startswith("http"):
-                    sb.execute_script(f"window.location.href = '{verify_href}';")
-                elif sb.is_element_present("#go-link"):
-                    sb.execute_script("document.getElementById('go-link').submit();")
-            except Exception as e:
-                print(f"[{quality}] Step 5 click warning: {e}")
+            # 1. Check ALL open tabs/windows for HubCloud / Filepress / GDFlix
+            for h in handles:
+                try:
+                    sb.driver.switch_to.window(h)
+                    curr = sb.get_current_url()
+                    if curr not in seen_urls:
+                        seen_urls.add(curr)
+                        print(f"[{quality}] Step 5 URL seen: {curr}")
 
-            # Fast JS poll (up to 20s) for /verify/ -> HubCloud / Filepress / GDFlix
-            for tick in range(40):
-                sb.sleep(0.5)
-                handles = list(sb.driver.window_handles)
-
-                # 1. Check EVERY open tab for HubCloud / Filepress / GDFlix
-                for h in handles:
-                    try:
-                        sb.driver.switch_to.window(h)
-                        curr = sb.get_current_url()
-                        low = curr.lower()
-
-                        if TARGET_DOMAIN not in low and "shrinkme" not in low and curr.startswith("http"):
-                            if "toonworld4all" in low or any(host in low for host in target_hosts):
-                                left_shrinki = True
-
-                        if any(host in low for host in target_hosts):
-                            main_handle = h
-                            final_dest = curr
-                            break
-                    except Exception:
-                        pass
-
-                if final_dest:
-                    break
-
-                if not after_click_snapped and tick == 4:
-                    after_click_snapped = True
-                    snap("step5_after_getlink_click", save_html=True)
-
-                # 2. If on Toonworld (/verify/ or /), scan instantaneously via JS (0ms overhead!)
-                verify_handle = None
-                for h in list(sb.driver.window_handles):
-                    try:
-                        sb.driver.switch_to.window(h)
-                        curr = sb.get_current_url()
-                        if "toonworld4all" in curr:
-                            verify_handle = h
-                            main_handle = h
-                            left_shrinki = True
-
-                            if not verify_snapped and "/verify/" in curr:
-                                verify_snapped = True
-                                snap("step5_toonworld_verify", save_html=True)
-
-                            # Instant JS scan for direct host links or Continue/Download buttons
-                            js_res = sb.execute_script("""
-                                var out = { host_url: null, clicked: false };
-                                var links = document.querySelectorAll('a[href]');
-                                for (var i = 0; i < links.length; i++) {
-                                    var hl = (links[i].href || '').toLowerCase();
-                                    if (hl.indexOf('hubcloud') !== -1 || hl.indexOf('filepress') !== -1 || hl.indexOf('gdflix') !== -1 || hl.indexOf('appdrive') !== -1) {
-                                        out.host_url = links[i].href;
-                                        return out;
-                                    }
-                                }
-                                var btns = document.querySelectorAll('button, a');
-                                for (var j = 0; j < btns.length; j++) {
-                                    var b = btns[j];
-                                    if (b.offsetParent === null) continue;
-                                    var txt = (b.innerText || '').toLowerCase();
-                                    if (txt.indexOf('continue') !== -1 || txt.indexOf('download') !== -1 || txt.indexOf('verify') !== -1 || txt.indexOf('proceed') !== -1) {
-                                        b.click();
-                                        out.clicked = true;
-                                        return out;
-                                    }
-                                }
-                                return out;
-                            """)
-                            if js_res and js_res.get("host_url"):
-                                final_dest = js_res["host_url"]
-                                break
-                            break
-                    except Exception:
-                        pass
-
-                if final_dest:
-                    break
-
-                # 3. Close obvious ad popup tabs (keep shrinki & toonworld4all tabs)
-                for h in list(sb.driver.window_handles):
-                    if h != main_handle and h != verify_handle:
-                        try:
-                            sb.driver.switch_to.window(h)
-                            h_low = sb.get_current_url().lower()
-                            if any(ad in h_low for ad in ad_keywords) or (
-                                "shrinki" not in h_low and "shrinkme" not in h_low and "toonworld4all" not in h_low and not any(host in h_low for host in target_hosts)
-                            ):
-                                sb.driver.close()
-                        except Exception:
-                            pass
-
-                if main_handle in sb.driver.window_handles:
-                    sb.driver.switch_to.window(main_handle)
-
-                # 4. Fallback: clean unknown filehost after 6s
-                if tick >= 12:
-                    try:
-                        curr_m = sb.get_current_url()
-                        m_low = curr_m.lower()
-                        if (
-                            curr_m.startswith("http")
-                            and TARGET_DOMAIN not in m_low
-                            and "shrinkme" not in m_low
-                            and "toonworld4all" not in m_low
-                            and not any(ad in m_low for ad in ad_keywords)
-                        ):
-                            final_dest = curr_m
-                            break
-                    except Exception:
-                        pass
+                    low = curr.lower()
+                    if any(host in low for host in target_hosts):
+                        main_handle = h
+                        final_dest = curr
+                        break
+                except Exception:
+                    pass
 
             if final_dest:
                 break
+
+            # 2. If on toonworld4all /verify/, wait passively (ONLY grab direct host href if shown)
+            verify_handle = None
+            for h in list(sb.driver.window_handles):
+                try:
+                    sb.driver.switch_to.window(h)
+                    curr = sb.get_current_url()
+                    if "toonworld4all" in curr:
+                        verify_handle = h
+                        main_handle = h
+                        if not verify_snapped:
+                            verify_snapped = True
+                            snap("step5_toonworld_verify", save_html=True)
+
+                        host_link = sb.execute_script("""
+                            var links = document.querySelectorAll('a[href]');
+                            for (var i = 0; i < links.length; i++) {
+                                var hl = (links[i].href || '').toLowerCase();
+                                if (hl.indexOf('hubcloud') !== -1 || hl.indexOf('filepress') !== -1 || hl.indexOf('gdflix') !== -1 || hl.indexOf('appdrive') !== -1) {
+                                    return links[i].href;
+                                }
+                            }
+                            return null;
+                        """)
+                        if host_link:
+                            final_dest = host_link
+                            break
+                        break
+                except Exception:
+                    pass
+
+            if final_dest:
+                break
+
+            # 3. Close ad popups (keep shrinki & toonworld4all tabs)
+            for h in list(sb.driver.window_handles):
+                if h != main_handle and h != verify_handle:
+                    try:
+                        sb.driver.switch_to.window(h)
+                        h_low = sb.get_current_url().lower()
+                        if any(ad in h_low for ad in ad_keywords) or (
+                            "shrinki" not in h_low and "shrinkme" not in h_low and "toonworld4all" not in h_low and not any(host in h_low for host in target_hosts)
+                        ):
+                            sb.driver.close()
+                    except Exception:
+                        pass
+
+            if main_handle in sb.driver.window_handles:
+                sb.driver.switch_to.window(main_handle)
+
+            # 4. ONLY if still on shrinki.cc after 4s (e.g. ad overlay caught click), try js_click once
+            if tick == 8:
+                try:
+                    curr_m = sb.get_current_url()
+                    if TARGET_DOMAIN in curr_m.lower() or "shrinkme" in curr_m.lower():
+                        print(f"[{quality}] Still on shrinki after 4s, trying js_click...")
+                        sb.js_click("a.get-link")
+                except Exception:
+                    pass
+
+            # 5. Fallback for unlisted filehosts after 6 seconds
+            if tick >= 12:
+                try:
+                    curr_m = sb.get_current_url()
+                    m_low = curr_m.lower()
+                    if (
+                        curr_m.startswith("http")
+                        and TARGET_DOMAIN not in m_low
+                        and "shrinkme" not in m_low
+                        and "toonworld4all" not in m_low
+                        and not any(ad in m_low for ad in ad_keywords)
+                    ):
+                        final_dest = curr_m
+                        break
+                except Exception:
+                    pass
 
         if final_dest:
             snap("step5_final_destination")
