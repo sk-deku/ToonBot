@@ -557,29 +557,31 @@ def bypass_one():
             "doubleclick", "googleads", "popads", "adsterra"
         )
 
-        # Prevent slow target/ad tabs from stalling WebDriver
         sb.driver.set_page_load_timeout(12)
 
         final_dest = None
         after_click_snapped = False
         verify_snapped = False
+        left_shrinki = False
 
         for click_attempt in range(1, 4):
+            # NEVER re-click or re-open verify_href if browser ALREADY left shrinki.cc (token is 1-time!)
+            if left_shrinki:
+                break
+
             print(f"[{quality}] Step 5 click attempt {click_attempt}/3")
             try:
                 if click_attempt == 1:
-                    # Non-blocking JS click triggers navigation without hanging WebDriver
                     sb.js_click("a.get-link")
                 elif click_attempt == 2 and verify_href.startswith("http"):
-                    # Direct JS redirect to /verify/ URL if ad overlay intercepted click
                     sb.execute_script(f"window.location.href = '{verify_href}';")
                 elif sb.is_element_present("#go-link"):
                     sb.execute_script("document.getElementById('go-link').submit();")
             except Exception as e:
                 print(f"[{quality}] Step 5 click warning: {e}")
 
-            # Poll up to 15s for /verify/ -> HubCloud / Filepress / GDFlix
-            for tick in range(30):
+            # Fast JS poll (up to 20s) for /verify/ -> HubCloud / Filepress / GDFlix
+            for tick in range(40):
                 sb.sleep(0.5)
                 handles = list(sb.driver.window_handles)
 
@@ -589,6 +591,10 @@ def bypass_one():
                         sb.driver.switch_to.window(h)
                         curr = sb.get_current_url()
                         low = curr.lower()
+
+                        if TARGET_DOMAIN not in low and "shrinkme" not in low and curr.startswith("http"):
+                            if "toonworld4all" in low or any(host in low for host in target_hosts):
+                                left_shrinki = True
 
                         if any(host in low for host in target_hosts):
                             main_handle = h
@@ -604,7 +610,7 @@ def bypass_one():
                     after_click_snapped = True
                     snap("step5_after_getlink_click", save_html=True)
 
-                # 2. Check if on Toonworld /verify/
+                # 2. If on Toonworld (/verify/ or /), scan instantaneously via JS (0ms overhead!)
                 verify_handle = None
                 for h in list(sb.driver.window_handles):
                     try:
@@ -613,25 +619,39 @@ def bypass_one():
                         if "toonworld4all" in curr:
                             verify_handle = h
                             main_handle = h
+                            left_shrinki = True
+
                             if not verify_snapped and "/verify/" in curr:
                                 verify_snapped = True
                                 snap("step5_toonworld_verify", save_html=True)
 
-                            for host_sel in ['a[href*="hubcloud"]', 'a[href*="filepress"]', 'a[href*="gdflix"]', 'a[href*="appdrive"]']:
-                                h_href = safe_attr(host_sel, "href")
-                                if h_href and h_href.startswith("http"):
-                                    final_dest = h_href
-                                    break
-                            if final_dest:
+                            # Instant JS scan for direct host links or Continue/Download buttons
+                            js_res = sb.execute_script("""
+                                var out = { host_url: null, clicked: false };
+                                var links = document.querySelectorAll('a[href]');
+                                for (var i = 0; i < links.length; i++) {
+                                    var hl = (links[i].href || '').toLowerCase();
+                                    if (hl.indexOf('hubcloud') !== -1 || hl.indexOf('filepress') !== -1 || hl.indexOf('gdflix') !== -1 || hl.indexOf('appdrive') !== -1) {
+                                        out.host_url = links[i].href;
+                                        return out;
+                                    }
+                                }
+                                var btns = document.querySelectorAll('button, a');
+                                for (var j = 0; j < btns.length; j++) {
+                                    var b = btns[j];
+                                    if (b.offsetParent === null) continue;
+                                    var txt = (b.innerText || '').toLowerCase();
+                                    if (txt.indexOf('continue') !== -1 || txt.indexOf('download') !== -1 || txt.indexOf('verify') !== -1 || txt.indexOf('proceed') !== -1) {
+                                        b.click();
+                                        out.clicked = true;
+                                        return out;
+                                    }
+                                }
+                                return out;
+                            """)
+                            if js_res and js_res.get("host_url"):
+                                final_dest = js_res["host_url"]
                                 break
-
-                            for v_btn in ['button:contains("Continue")', 'a:contains("Continue")', 'a:contains("Download")', 'button:contains("Verify")']:
-                                if sb.is_element_visible(v_btn):
-                                    try:
-                                        sb.js_click(v_btn)
-                                    except Exception:
-                                        pass
-                                    break
                             break
                     except Exception:
                         pass
@@ -655,8 +675,8 @@ def bypass_one():
                 if main_handle in sb.driver.window_handles:
                     sb.driver.switch_to.window(main_handle)
 
-                # 4. Fallback: clean unknown filehost after 5s
-                if tick >= 10:
+                # 4. Fallback: clean unknown filehost after 6s
+                if tick >= 12:
                     try:
                         curr_m = sb.get_current_url()
                         m_low = curr_m.lower()

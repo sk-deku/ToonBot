@@ -1,6 +1,7 @@
 import os
 import json
 import html
+import time
 import requests
 from pymongo import MongoClient
 
@@ -17,6 +18,22 @@ cached_data = json.loads(CACHED_JSON) if CACHED_JSON else []
 
 if not links_data and not cached_data:
     raise SystemExit(0)
+
+def post_telegram(method: str, payload: dict):
+    """Retries Telegram API calls up to 4 times on transient ConnectionResetError/SSL blips."""
+    url = f"https://api.telegram.org/bot{BOT_TOKEN}/{method}"
+    for attempt in range(1, 5):
+        try:
+            resp = requests.post(url, json=payload, timeout=15)
+            if resp.status_code == 200:
+                return resp
+            print(f"Telegram {method} status {resp.status_code}: {resp.text[:200]}")
+            if resp.status_code < 500 and resp.status_code != 429:
+                return resp
+        except Exception as e:
+            print(f"Telegram {method} attempt {attempt}/4 failed: {e}")
+        time.sleep(2 * attempt)
+    return None
 
 ref_data = links_data[0] if links_data else cached_data[0]
 anime = ref_data.get("anime_name", "Unknown")
@@ -65,17 +82,16 @@ for idx in range(len(links_data)):
 
 msg += "━━━━━━━━━━━━━━\n🏁 <b>PROCESS COMPLETED</b>"
 
-# 1. Update Telegram Message (HTML Parse Mode)
-requests.post(
-    f"https://api.telegram.org/bot{BOT_TOKEN}/editMessageText",
-    json={
+# 1. Update Telegram Message (with retry)
+post_telegram(
+    "editMessageText",
+    {
         "chat_id": CHAT_ID,
         "message_id": MESSAGE_ID,
         "text": msg,
         "parse_mode": "HTML",
         "disable_web_page_preview": True,
     },
-    timeout=10,
 )
 
 # 2. Save successful links to MongoDB
@@ -96,15 +112,14 @@ if MONGO_URI and MONGO_URI.strip():
                 upsert=True,
             )
 
-# 3. Post to Log Channel (HTML Parse Mode)
+# 3. Post to Log Channel (with retry)
 if LOG_CHANNEL and LOG_CHANNEL.strip():
-    requests.post(
-        f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage",
-        json={
+    post_telegram(
+        "sendMessage",
+        {
             "chat_id": LOG_CHANNEL,
             "text": msg,
             "parse_mode": "HTML",
             "disable_web_page_preview": True,
         },
-        timeout=10,
     )
