@@ -561,23 +561,25 @@ def bypass_one():
             "doubleclick", "googleads", "popads", "adsterra"
         )
 
-        # Click a.get-link ONCE cleanly (real click first, js_click fallback)
+        # Give slow Filepress/HubCloud servers plenty of time to respond
+        sb.driver.set_page_load_timeout(25)
+
+        # Strictly click ONCE using non-blocking js_click (NEVER triggers a 2nd timeout-fallback click!)
         try:
-            sb.scroll_to("a.get-link")
+            sb.execute_script("document.querySelector('a.get-link').scrollIntoView({block: 'center'});")
             sb.sleep(0.2)
-            sb.click("a.get-link")
-        except Exception:
-            try:
-                sb.js_click("a.get-link")
-            except Exception as e:
-                print(f"[{quality}] Get Link click warning: {e}")
+            sb.js_click("a.get-link")
+        except Exception as e:
+            print(f"[{quality}] Get Link js_click warning: {e}")
 
         final_dest = None
         seen_urls = set()
+        verify_triggered = False
         verify_snapped = False
+        toon_home_ticks = 0
 
-        # Poll up to 25s for /verify/ to load the final HubCloud / Filepress / GDFlix link
-        for tick in range(50):
+        # Poll up to 30s for /verify/ -> HubCloud / Filepress / GDFlix
+        for tick in range(60):
             sb.sleep(0.5)
             handles = list(sb.driver.window_handles)
 
@@ -591,6 +593,9 @@ def bypass_one():
                         print(f"[{quality}] Step 5 URL seen: {curr}")
 
                     low = curr.lower()
+                    if "toonworld4all" in low or any(host in low for host in target_hosts):
+                        verify_triggered = True
+
                     if any(host in low for host in target_hosts):
                         main_handle = h
                         final_dest = curr
@@ -601,7 +606,7 @@ def bypass_one():
             if final_dest:
                 break
 
-            # 2. If on toonworld4all /verify/, wait passively (ONLY grab direct host href if shown)
+            # 2. Check if on toonworld4all (/verify/ or homepage)
             verify_handle = None
             for h in list(sb.driver.window_handles):
                 try:
@@ -610,10 +615,13 @@ def bypass_one():
                     if "toonworld4all" in curr:
                         verify_handle = h
                         main_handle = h
+                        verify_triggered = True
+
                         if not verify_snapped:
                             verify_snapped = True
                             snap("step5_toonworld_verify", save_html=True)
 
+                        # Check if a direct Filepress/HubCloud/GDFlix link is rendered on the page
                         host_link = sb.execute_script("""
                             var links = document.querySelectorAll('a[href]');
                             for (var i = 0; i < links.length; i++) {
@@ -627,14 +635,21 @@ def bypass_one():
                         if host_link:
                             final_dest = host_link
                             break
+
+                        # Stop early if Toonworld already dropped to root / or 404 for 5 seconds
+                        parsed_p = urlparse(curr).path.strip("/")
+                        if parsed_p == "" or "404" in parsed_p:
+                            toon_home_ticks += 1
+                        else:
+                            toon_home_ticks = 0
                         break
                 except Exception:
                     pass
 
-            if final_dest:
+            if final_dest or toon_home_ticks >= 10:
                 break
 
-            # 3. Close ad popups (keep shrinki & toonworld4all tabs)
+            # 3. Close ad popup tabs (keep shrinki & toonworld4all tabs)
             for h in list(sb.driver.window_handles):
                 if h != main_handle and h != verify_handle:
                     try:
@@ -650,17 +665,17 @@ def bypass_one():
             if main_handle in sb.driver.window_handles:
                 sb.driver.switch_to.window(main_handle)
 
-            # 4. ONLY if still on shrinki.cc after 4s (e.g. ad overlay caught click), try js_click once
-            if tick == 8:
+            # 4. ONLY retry if /verify/ was NEVER triggered and we are STILL stuck on shrinki.cc after 4s
+            if tick == 8 and not verify_triggered:
                 try:
                     curr_m = sb.get_current_url()
                     if TARGET_DOMAIN in curr_m.lower() or "shrinkme" in curr_m.lower():
-                        print(f"[{quality}] Still on shrinki after 4s, trying js_click...")
-                        sb.js_click("a.get-link")
+                        print(f"[{quality}] Still on shrinki after 4s, trying fallback click...")
+                        sb.click("a.get-link")
                 except Exception:
                     pass
 
-            # 5. Fallback for unlisted filehosts after 6 seconds
+            # 5. Fallback for unlisted filehosts after 6 seconds off shrinki & toonworld
             if tick >= 12:
                 try:
                     curr_m = sb.get_current_url()
@@ -682,8 +697,7 @@ def bypass_one():
             save_result(quality, target_url, final_url=final_dest, status="✅ Extracted!")
         else:
             snap("step5_final_redirect_failed", save_html=True)
-            save_result(quality, target_url, status="❌ Final redirect failed")
-
+            save_result(quality, target_url, status="❌ Final redirect failed (404 / expired)")
             
 if __name__ == "__main__":
     try:
