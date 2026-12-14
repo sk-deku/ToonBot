@@ -143,7 +143,8 @@ def bypass_one():
         max_retries = 6
         main_handle = None
         landed_url = None
-
+        print(f"[{quality}] Step 1 target_url = {target_url}")
+        
         for attempt in range(1, max_retries + 1):
             print(f"[{quality}] Step 1 attempt {attempt}/{max_retries}")
             try:
@@ -155,6 +156,7 @@ def bypass_one():
                 print(f"Open warning: {e}")
 
             main_handle = close_other_tabs()
+            print(f"[{quality}] Step 1 landed_url = {landed_url} (attempt {attempt})")
             if attempt == 1:
                 snap("step1_toonworld_opened")
 
@@ -564,6 +566,13 @@ def bypass_one():
         sb.driver.set_page_load_timeout(25)
 
         # Open verify_href ONLY ONCE cleanly via location.href (keeps Referer, skips ShrinkMe click listeners)
+       try:
+            all_cookies = sb.driver.execute_cdp_cmd("Network.getAllCookies", {}) if False else sb.get_cookies()
+            print(f"[{quality}] Pre-verify cookies (current domain): {[c.get('name') for c in all_cookies]}")
+        except Exception:
+            pass
+
+        # Open verify_href ONLY ONCE cleanly via location.href
         try:
             if verify_href.startswith("http"):
                 sb.execute_script("window.location.href = arguments[0];", verify_href)
@@ -574,14 +583,13 @@ def bypass_one():
 
         final_dest = None
         seen_urls = set()
+        verify_triggered = False
         verify_snapped = False
         toon_home_ticks = 0
 
-        # Wait up to 25s for /verify/ to load the final HubCloud / Filepress / GDFlix URL
         for tick in range(50):
             sb.sleep(0.5)
 
-            # 1. Check all open windows/tabs for Filepress / HubCloud / GDFlix
             for h in list(sb.driver.window_handles):
                 try:
                     sb.driver.switch_to.window(h)
@@ -591,6 +599,9 @@ def bypass_one():
                         print(f"[{quality}] Step 5 URL seen: {curr}")
 
                     low = curr.lower()
+                    if "toonworld4all" in low or any(host in low for host in target_hosts):
+                        verify_triggered = True
+
                     if any(host in low for host in target_hosts):
                         main_handle = h
                         final_dest = curr
@@ -601,7 +612,6 @@ def bypass_one():
             if final_dest:
                 break
 
-            # 2. Check Toonworld page (passive wait; extract direct host link if present)
             verify_handle = None
             for h in list(sb.driver.window_handles):
                 try:
@@ -610,9 +620,18 @@ def bypass_one():
                     if "toonworld4all" in curr:
                         verify_handle = h
                         main_handle = h
+                        verify_triggered = True
+
                         if not verify_snapped:
                             verify_snapped = True
                             snap("step5_toonworld_verify", save_html=True)
+                            try:
+                                tw_cookies = [(c.get("name"), str(c.get("value"))[:12]) for c in sb.get_cookies()]
+                                nav_info = sb.execute_script("return window.performance.getEntriesByType('navigation').map(e => ({url: e.name, status: e.responseStatus}));")
+                                print(f"[{quality}] Toonworld cookies: {tw_cookies}")
+                                print(f"[{quality}] Navigation info: {nav_info}")
+                            except Exception as pe:
+                                print(f"[{quality}] Perf/cookie log warning: {pe}")
 
                         host_link = sb.execute_script("""
                             var links = document.querySelectorAll('a[href]');
@@ -640,7 +659,6 @@ def bypass_one():
             if final_dest or toon_home_ticks >= 8:
                 break
 
-            # 3. Close ad popup tabs
             for h in list(sb.driver.window_handles):
                 if h != main_handle and h != verify_handle:
                     try:
@@ -656,7 +674,6 @@ def bypass_one():
             if main_handle in sb.driver.window_handles:
                 sb.driver.switch_to.window(main_handle)
 
-            # 4. Fallback for unlisted filehosts after 6s
             if tick >= 12:
                 try:
                     curr_m = sb.get_current_url()
@@ -678,13 +695,8 @@ def bypass_one():
             save_result(quality, target_url, final_url=final_dest, status="✅ Extracted!")
         else:
             snap("step5_final_redirect_failed", save_html=True)
-            try:
-                dbg_title = sb.get_title()
-                dbg_text = sb.execute_script("return (document.body.innerText || '').replace(/\\s+/g, ' ').slice(0, 180);")
-                print(f"[{quality}] 404/Fail Debug -> Title: {dbg_title} | Text: {dbg_text}")
-            except Exception:
-                pass
-            save_result(quality, target_url, status="❌ Final redirect failed (404 / expired)")
+            short_code = urlparse(landed_url).path.strip("/") if landed_url else "?"
+            save_result(quality, target_url, status=f"❌ 404 at verify (short: {short_code})")
             
 if __name__ == "__main__":
     try:
