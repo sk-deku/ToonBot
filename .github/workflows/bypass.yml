@@ -11,15 +11,8 @@ on:
         required: true
       cached_json:
         required: true
-      bot_token:
-        required: true
-      mongo_uri:
-        required: true
-      log_channel:
-        required: true
 
 jobs:
-  # 1. Build matrix [0, 1, 2] for all missing qualities (~3 seconds)
   prepare:
     runs-on: ubuntu-latest
     outputs:
@@ -33,10 +26,10 @@ jobs:
           MESSAGE_ID: ${{ github.event.inputs.message_id }}
           LINKS_JSON: ${{ github.event.inputs.links_json }}
           CACHED_JSON: ${{ github.event.inputs.cached_json }}
-          BOT_TOKEN: ${{ github.event.inputs.bot_token }}
+          BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
         run: |
           python3 - << 'EOF'
-          import os, json, urllib.request
+          import os, json, html, urllib.request
 
           links = json.loads(os.environ.get("LINKS_JSON") or "[]")
           cached = json.loads(os.environ.get("CACHED_JSON") or "[]")
@@ -53,10 +46,10 @@ jobs:
           q_list = ", ".join([l.get("quality", "?") for l in links])
 
           msg = (
-              f"🎬 {anime}\n┈┈┈┈┈┈┈┈┈\n📺 Season {season} • Episode {ep:02d}\n\n"
-              f"⚡ **Running {len(links)} qualities in parallel on separate Cloud VMs:**\n"
-              f"🎞 `{q_list}`\n\n"
-              f"⏳ *Bypassing simultaneously...*"
+              f"🎬 <b>{html.escape(str(anime))}</b>\n┈┈┈┈┈┈┈┈┈\n📺 Season {html.escape(str(season))} • Episode {ep:02d}\n\n"
+              f"⚡ <b>Running {len(links)} qualities in parallel on separate Cloud VMs:</b>\n"
+              f"🎞 <code>{html.escape(q_list)}</code>\n\n"
+              f"⏳ <i>Bypassing simultaneously...</i>"
           )
           bot_token = os.environ["BOT_TOKEN"]
           req = urllib.request.Request(
@@ -65,6 +58,7 @@ jobs:
                   "chat_id": os.environ["CHAT_ID"],
                   "message_id": os.environ["MESSAGE_ID"],
                   "text": msg,
+                  "parse_mode": "HTML",
                   "disable_web_page_preview": True,
               }).encode(),
               headers={"Content-Type": "application/json"},
@@ -75,12 +69,11 @@ jobs:
               pass
           EOF
 
-  # 2. Spawn 1 dedicated Cloud VM per quality simultaneously
   bypass:
     needs: prepare
     if: needs.prepare.outputs.has_links == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 12
     strategy:
       fail-fast: false
       matrix:
@@ -142,7 +135,6 @@ jobs:
           name: Bypass-Screenshots-${{ matrix.idx }}
           path: screenshots/
 
-  # 3. Collect all parallel results, save to MongoDB, update Telegram & Log Channel
   finalize:
     needs: [prepare, bypass]
     if: always()
@@ -174,7 +166,7 @@ jobs:
           MESSAGE_ID: ${{ github.event.inputs.message_id }}
           LINKS_JSON: ${{ github.event.inputs.links_json }}
           CACHED_JSON: ${{ github.event.inputs.cached_json }}
-          BOT_TOKEN: ${{ github.event.inputs.bot_token }}
-          MONGO_URI: ${{ github.event.inputs.mongo_uri }}
-          LOG_CHANNEL: ${{ github.event.inputs.log_channel }}
+          BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+          MONGO_URI: ${{ secrets.MONGO_URI }}
+          LOG_CHANNEL: ${{ secrets.LOG_CHANNEL }}
         run: python action_finalize.py
