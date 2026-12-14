@@ -566,7 +566,7 @@ def bypass_one():
         sb.driver.set_page_load_timeout(25)
 
         # Open verify_href ONLY ONCE cleanly via location.href (keeps Referer, skips ShrinkMe click listeners)
-       try:
+        try:
             all_cookies = sb.driver.execute_cdp_cmd("Network.getAllCookies", {}) if False else sb.get_cookies()
             print(f"[{quality}] Pre-verify cookies (current domain): {[c.get('name') for c in all_cookies]}")
         except Exception:
