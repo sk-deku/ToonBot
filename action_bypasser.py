@@ -15,7 +15,7 @@ os.makedirs("results", exist_ok=True)
 os.makedirs("screenshots", exist_ok=True)
 
 
-def save_result(quality, url, final_url=None, status="❌ Failed"):
+def save_result(quality, url, final_url=None, status="❌ Failed", debug=""):
     out_path = f"results/result_{QUALITY_INDEX}.json"
     with open(out_path, "w", encoding="utf-8") as f:
         json.dump(
@@ -25,6 +25,7 @@ def save_result(quality, url, final_url=None, status="❌ Failed"):
                 "url": url,
                 "final_url": final_url,
                 "status": status,
+                "debug": debug,
             },
             f,
         )
@@ -140,6 +141,7 @@ def bypass_one():
         # ==========================================
         # STEP 1: Reach shrinki.cc from Toonworld
         # ==========================================
+        step1_attempts_used = 0
         max_retries = 6
         main_handle = None
         landed_url = None
@@ -566,11 +568,16 @@ def bypass_one():
         sb.driver.set_page_load_timeout(25)
 
         # Open verify_href ONLY ONCE cleanly via location.href (keeps Referer, skips ShrinkMe click listeners)
+        tw_pre_cookies = []
         try:
-            all_cookies = sb.driver.execute_cdp_cmd("Network.getAllCookies", {}) if False else sb.get_cookies()
-            print(f"[{quality}] Pre-verify cookies (current domain): {[c.get('name') for c in all_cookies]}")
-        except Exception:
-            pass
+            cdp_c = sb.driver.execute_cdp_cmd("Network.getAllCookies", {}).get("cookies", [])
+            tw_pre_cookies = [
+                f"{c['name']}(ss={c.get('sameSite')},exp={int(c.get('expires', 0))})"
+                for c in cdp_c if "toonworld" in c.get("domain", "")
+            ]
+        except Exception as ce:
+            tw_pre_cookies = [f"err:{ce}"]
+        print(f"[{quality}] Pre-verify Toonworld cookies: {tw_pre_cookies}")
 
         # Open verify_href ONLY ONCE cleanly via location.href
         try:
@@ -582,10 +589,11 @@ def bypass_one():
             print(f"[{quality}] Step 5 open warning: {e}")
 
         final_dest = None
-        seen_urls = set()
+        seen_urls = []
         verify_triggered = False
         verify_snapped = False
         toon_home_ticks = 0
+        tw_post_info = ""
 
         for tick in range(50):
             sb.sleep(0.5)
@@ -595,7 +603,7 @@ def bypass_one():
                     sb.driver.switch_to.window(h)
                     curr = sb.get_current_url()
                     if curr not in seen_urls:
-                        seen_urls.add(curr)
+                        seen_urls.append(curr)
                         print(f"[{quality}] Step 5 URL seen: {curr}")
 
                     low = curr.lower()
@@ -626,12 +634,17 @@ def bypass_one():
                             verify_snapped = True
                             snap("step5_toonworld_verify", save_html=True)
                             try:
-                                tw_cookies = [(c.get("name"), str(c.get("value"))[:12]) for c in sb.get_cookies()]
-                                nav_info = sb.execute_script("return window.performance.getEntriesByType('navigation').map(e => ({url: e.name, status: e.responseStatus}));")
-                                print(f"[{quality}] Toonworld cookies: {tw_cookies}")
-                                print(f"[{quality}] Navigation info: {nav_info}")
+                                cdp_post = sb.driver.execute_cdp_cmd("Network.getAllCookies", {}).get("cookies", [])
+                                tw_post_c = [c["name"] for c in cdp_post if "toonworld" in c.get("domain", "")]
+                                ls_keys = sb.execute_script("return Object.keys(localStorage || {});")
+                                ss_keys = sb.execute_script("return Object.keys(sessionStorage || {});")
+                                nav_info = sb.execute_script(
+                                    "return window.performance.getEntriesByType('navigation').map(e => ({u: e.name, st: e.responseStatus, rd: e.redirectCount}));"
+                                )
+                                tw_post_info = f"postC={tw_post_c} | LS={ls_keys} | SS={ss_keys} | nav={nav_info}"
+                                print(f"[{quality}] Post-verify Debug: {tw_post_info}")
                             except Exception as pe:
-                                print(f"[{quality}] Perf/cookie log warning: {pe}")
+                                tw_post_info = f"dbg_err={pe}"
 
                         host_link = sb.execute_script("""
                             var links = document.querySelectorAll('a[href]');
@@ -696,7 +709,18 @@ def bypass_one():
         else:
             snap("step5_final_redirect_failed", save_html=True)
             short_code = urlparse(landed_url).path.strip("/") if landed_url else "?"
-            save_result(quality, target_url, status=f"❌ 404 at verify (short: {short_code})")
+            v_tok = urlparse(verify_href).path.strip("/").split("/")[-1][:18] if verify_href else "?"
+            dbg_summary = (
+                f"s1_try={step1_attempts_used} | short={short_code} | v={v_tok} | "
+                f"preC={tw_pre_cookies} | urls={seen_urls} | {tw_post_info}"
+            )
+            print(f"[{quality}] FULL FAIL DEBUG: {dbg_summary}")
+            save_result(
+                quality,
+                target_url,
+                status="❌ 404 at verify",
+                debug=dbg_summary,
+            )
             
 if __name__ == "__main__":
     try:
