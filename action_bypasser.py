@@ -2,6 +2,7 @@ import os
 import json
 import traceback
 from urllib.parse import urlparse
+import time
 from selenium.webdriver.common.action_chains import ActionChains
 from seleniumbase import SB
 
@@ -142,12 +143,18 @@ def bypass_one():
         # STEP 1: Reach shrinki.cc from Toonworld
         # ==========================================
         step1_attempts_used = 0
+        step1_start_ts = time.time()
+        print(f"[{quality}] Step 1 target_url = {target_url}")
+
+
+
         max_retries = 6
         main_handle = None
         landed_url = None
         print(f"[{quality}] Step 1 target_url = {target_url}")
         
         for attempt in range(1, max_retries + 1):
+            step1_attempts_used = attempt
             print(f"[{quality}] Step 1 attempt {attempt}/{max_retries}")
             try:
                 if attempt == 1:
@@ -568,16 +575,19 @@ def bypass_one():
         sb.driver.set_page_load_timeout(25)
 
         # Open verify_href ONLY ONCE cleanly via location.href (keeps Referer, skips ShrinkMe click listeners)
+        elapsed_sec = int(time.time() - step1_start_ts)
         tw_pre_cookies = []
+        pv_val = ""
         try:
             cdp_c = sb.driver.execute_cdp_cmd("Network.getAllCookies", {}).get("cookies", [])
-            tw_pre_cookies = [
-                f"{c['name']}(ss={c.get('sameSite')},exp={int(c.get('expires', 0))})"
-                for c in cdp_c if "toonworld" in c.get("domain", "")
-            ]
+            for c in cdp_c:
+                if "toonworld" in c.get("domain", ""):
+                    tw_pre_cookies.append(f"{c['name']}(ss={c.get('sameSite')})")
+                    if c["name"] == "pending_verify":
+                        pv_val = str(c.get("value", ""))[:60]
         except Exception as ce:
             tw_pre_cookies = [f"err:{ce}"]
-        print(f"[{quality}] Pre-verify Toonworld cookies: {tw_pre_cookies}")
+        print(f"[{quality}] Elapsed={elapsed_sec}s | s1_try={step1_attempts_used} | pv_val={pv_val} | cookies={tw_pre_cookies}")
 
         # Open verify_href ONLY ONCE cleanly via location.href
         try:
@@ -711,8 +721,8 @@ def bypass_one():
             short_code = urlparse(landed_url).path.strip("/") if landed_url else "?"
             v_tok = urlparse(verify_href).path.strip("/").split("/")[-1][:18] if verify_href else "?"
             dbg_summary = (
-                f"s1_try={step1_attempts_used} | short={short_code} | v={v_tok} | "
-                f"preC={tw_pre_cookies} | urls={seen_urls} | {tw_post_info}"
+                f"t={elapsed_sec}s | s1_try={step1_attempts_used} | src=..{target_url[-16:]} | "
+                f"short={short_code} | v={v_tok} | pv={pv_val} | {tw_post_info}"
             )
             print(f"[{quality}] FULL FAIL DEBUG: {dbg_summary}")
             save_result(
