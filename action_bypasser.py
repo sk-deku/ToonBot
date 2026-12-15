@@ -1,8 +1,8 @@
 import os
 import json
+import time
 import traceback
 from urllib.parse import urlparse
-import time
 from selenium.webdriver.common.action_chains import ActionChains
 from seleniumbase import SB
 
@@ -142,17 +142,13 @@ def bypass_one():
         # ==========================================
         # STEP 1: Reach shrinki.cc from Toonworld
         # ==========================================
+        max_retries = 6
+        main_handle = None
+        landed_url = None
         step1_attempts_used = 0
         step1_start_ts = time.time()
         print(f"[{quality}] Step 1 target_url = {target_url}")
 
-
-
-        max_retries = 6
-        main_handle = None
-        landed_url = None
-        print(f"[{quality}] Step 1 target_url = {target_url}")
-        
         for attempt in range(1, max_retries + 1):
             step1_attempts_used = attempt
             print(f"[{quality}] Step 1 attempt {attempt}/{max_retries}")
@@ -165,7 +161,6 @@ def bypass_one():
                 print(f"Open warning: {e}")
 
             main_handle = close_other_tabs()
-            print(f"[{quality}] Step 1 landed_url = {landed_url} (attempt {attempt})")
             if attempt == 1:
                 snap("step1_toonworld_opened")
 
@@ -229,6 +224,7 @@ def bypass_one():
 
             if landed_url:
                 main_handle = close_other_tabs(main_handle)
+                print(f"[{quality}] Step 1 landed_url = {landed_url} (attempt {attempt})")
                 snap("step1_landed_shrinki")
                 break
             close_other_tabs()
@@ -527,7 +523,7 @@ def bypass_one():
                 break
 
         # ==========================================
-        # STEP 5: Open Unlocked /verify/ URL Once -> Fetch HubCloud / Filepress / GDFlix
+        # STEP 5: Single Clean Click on Get Link -> /verify/ -> HubCloud / Filepress / GDFlix
         # ==========================================
         snap("step5_final_page_entered")
 
@@ -574,7 +570,6 @@ def bypass_one():
 
         sb.driver.set_page_load_timeout(25)
 
-        # Open verify_href ONLY ONCE cleanly via location.href (keeps Referer, skips ShrinkMe click listeners)
         elapsed_sec = int(time.time() - step1_start_ts)
         tw_pre_cookies = []
         pv_val = ""
@@ -587,16 +582,17 @@ def bypass_one():
                         pv_val = str(c.get("value", ""))[:60]
         except Exception as ce:
             tw_pre_cookies = [f"err:{ce}"]
-        print(f"[{quality}] Elapsed={elapsed_sec}s | s1_try={step1_attempts_used} | pv_val={pv_val} | cookies={tw_pre_cookies}")
 
-        # Open verify_href ONLY ONCE cleanly via location.href
+        print(f"[{quality}] Elapsed={elapsed_sec}s | s1_try={step1_attempts_used} | pv_val={pv_val} | cookies={tw_pre_cookies}")
+        print(f"[{quality}] Step 1 FULL target_url = {target_url}")
+
+        # Open via ONE genuine human-like click (sends Sec-Fetch-User: ?1, never double-fires)
         try:
-            if verify_href.startswith("http"):
-                sb.execute_script("window.location.href = arguments[0];", verify_href)
-            else:
-                sb.js_click("a.get-link")
+            sb.execute_script("document.querySelector('a.get-link').scrollIntoView({block: 'center'});")
+            sb.sleep(0.3)
+            sb.click("a.get-link")
         except Exception as e:
-            print(f"[{quality}] Step 5 open warning: {e}")
+            print(f"[{quality}] Step 5 click note (may have already navigated): {e}")
 
         final_dest = None
         seen_urls = []
@@ -731,7 +727,8 @@ def bypass_one():
                 status="❌ 404 at verify",
                 debug=dbg_summary,
             )
-            
+
+
 if __name__ == "__main__":
     try:
         bypass_one()
