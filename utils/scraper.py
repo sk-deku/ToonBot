@@ -8,7 +8,7 @@ from utils.state import SEARCH_CACHE
 headers = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/121.0.0.0 Safari/537.36"
 }
-
+host_priority = ["hubcloud", "mega", "gdflix", "filepress"]
 async def search_toonworld(query: str, page: int = 1):
     url = f"https://toonworld4all.me/page/{page}/?s={query.replace(' ', '+')}" if page > 1 else f"https://toonworld4all.me/?s={query.replace(' ', '+')}"
     
@@ -90,7 +90,7 @@ async def get_direct_links(episode_url: str):
                 get_encode(["1080p HEVC 10bit", "1080p x264"])
             ]
 
-            host_priority = ["hubcloud", "filepress", "gdflix"]
+            host_priority = ["hubcloud", "mega", "gdflix", "appdrive"] 
             
             for enc in targets:
                 if not enc:

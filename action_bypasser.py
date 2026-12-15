@@ -656,7 +656,7 @@ def bypass_one():
                             var links = document.querySelectorAll('a[href]');
                             for (var i = 0; i < links.length; i++) {
                                 var hl = (links[i].href || '').toLowerCase();
-                                if (hl.indexOf('hubcloud') !== -1 || hl.indexOf('filepress') !== -1 || hl.indexOf('gdflix') !== -1 || hl.indexOf('appdrive') !== -1) {
+                                if (hl.indexOf('hubcloud') !== -1 || hl.indexOf('mega.nz') !== -1 || hl.indexOf('mega.co') !== -1 || hl.indexOf('filepress') !== -1 || hl.indexOf('gdflix') !== -1 || hl.indexOf('appdrive') !== -1) {
                                     return links[i].href;
                                 }
                             }
