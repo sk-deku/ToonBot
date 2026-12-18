@@ -150,71 +150,106 @@ async def execute_scraping_process(client: Client, user_id: int, state: dict, va
     anime_name = state["anime_name"]
     season = state["season"]
     episodes = state["episodes"]
-    
+
     semaphore = asyncio.Semaphore(3)
+    ep_results = {}
+    ep_events = {ep: asyncio.Event() for ep in valid_eps}
 
     async def process_single_episode(ep_num):
-        async with semaphore:
-            ep_data = episodes[ep_num]
-            
-            scraped_links = await get_direct_links(ep_data["url"])
-            if not scraped_links:
-                await client.send_message(user_id, f"❌ Failed to extract links for Episode {ep_num}.")
-                return
+        try:
+            async with semaphore:
+                ep_data = episodes[ep_num]
 
-            cached_data_dict = await get_cached_episode(anime_name, season, ep_num)
-            missing_links = []
-            cached_links_list = []
-            
-            for link in scraped_links:
-                q = link['quality']
-                link['anime_name'] = anime_name
-                link['season'] = season
-                link['episode'] = ep_num
-                
-                if fetch_mode == "missing" and q in cached_data_dict:
-                    cached_links_list.append({
-                        "quality": q,
-                        "initial_url": link['url'],
-                        "final_url": cached_data_dict[q]["final_url"]
-                    })
-                else:
-                    missing_links.append(link)
-
-            if not missing_links:
-                e_anime = html.escape(str(anime_name))
-                e_season = html.escape(str(season))
-                msg_text = f"🎬 <b>{e_anime}</b>\n┈┈┈┈┈┈┈┈┈\n📺 Season {e_season} • Episode {ep_num:02d}\n\n"
-                for c in cached_links_list:
-                    e_q = html.escape(str(c["quality"]))
-                    e_src = html.escape(str(c["initial_url"]), quote=True)
-                    e_fin = html.escape(str(c["final_url"]))
-                    msg_text += f"🎞 {e_q}\n└ 🔗 <a href=\"{e_src}\">Source</a>\n└ 📥 Bypassed - {e_fin}\n\n"
-                msg_text += "━━━━━━━━━━━━━━\n⚡ <i>(Loaded instantly from Database)</i>"
-
-                await client.send_message(user_id, msg_text, parse_mode=ParseMode.HTML, disable_web_page_preview=True)
-                if config.LOG_CHANNEL:
-                    await client.send_message(int(config.LOG_CHANNEL), msg_text, parse_mode=ParseMode.HTML, disable_web_page_preview=True)
-            else:
-                msg = await client.send_message(
-                    user_id, 
-                    f"🎬 {anime_name}\n┈┈┈┈┈┈┈┈┈\n📺 Season {season} • Episode {ep_num:02d}\n\n*(Found {len(cached_links_list)} in DB, {len(missing_links)} need bypassing)*\n⏳ *Booting GitHub Cloud Server...*"
-                )
-                success = await trigger_bypass_action(user_id, msg.id, missing_links, cached_links_list)
-                
-                if not success:
-                    await msg.edit_text("❌ **Failed to trigger GitHub Action.**\nPlease check Koyeb logs for the API Error.")
+                scraped_links = await get_direct_links(ep_data["url"])
+                if not scraped_links:
+                    await client.send_message(user_id, f"❌ Failed to extract links for Episode {ep_num}.")
                     return
 
-                while True:
-                    await asyncio.sleep(8)
-                    updated_msg = await client.get_messages(user_id, message_ids=msg.id)
-                    if "🏁" in updated_msg.text:
-                        break
+                cached_data_dict = await get_cached_episode(anime_name, season, ep_num)
+                missing_links = []
+                cached_links_list = []
 
-    tasks = [process_single_episode(ep) for ep in valid_eps]
-    await asyncio.gather(*tasks)
-    await client.send_message(user_id, "🎉 **All requested episodes have been fully processed!**")
+                for link in scraped_links:
+                    q = link["quality"]
+                    link["anime_name"] = anime_name
+                    link["season"] = season
+                    link["episode"] = ep_num
+
+                    if fetch_mode == "missing" and q in cached_data_dict:
+                        cached_links_list.append({
+                            "quality": q,
+                            "initial_url": link["url"],
+                            "final_url": cached_data_dict[q]["final_url"],
+                        })
+                    else:
+                        missing_links.append(link)
+
+                if not missing_links:
+                    e_anime = html.escape(str(anime_name))
+                    e_season = html.escape(str(season))
+                    msg_text = f"🎬 <b>{e_anime}</b>\n┈┈┈┈┈┈┈┈┈\n📺 Season {e_season} • Episode {ep_num:02d}\n\n"
+                    for c in cached_links_list:
+                        e_q = html.escape(str(c["quality"]))
+                        e_src = html.escape(str(c["initial_url"]), quote=True)
+                        e_fin = html.escape(str(c["final_url"]))
+                        msg_text += f'🎞 {e_q}\n└ 🔗 <a href="{e_src}">Source</a>\n└ 📥 Bypassed - {e_fin}\n\n'
+                    msg_text += "━━━━━━━━━━━━━━\n⚡ <i>(Loaded instantly from Database)</i>"
+
+                    # Queue for strict ordered posting
+                    ep_results[ep_num] = {"html": msg_text, "send_dm": True}
+                else:
+                    msg = await client.send_message(
+                        user_id,
+                        f"🎬 {anime_name}\n┈┈┈┈┈┈┈┈┈\n📺 Season {season} • Episode {ep_num:02d}\n\n"
+                        f"*(Found {len(cached_links_list)} in DB, {len(missing_links)} need bypassing)*\n⏳ *Booting GitHub Cloud Server...*"
+                    )
+                    success = await trigger_bypass_action(user_id, msg.id, missing_links, cached_links_list)
+
+                    if not success:
+                        await msg.edit_text("❌ **Failed to trigger GitHub Action.**\nPlease check Koyeb logs for the API Error.")
+                        return
+
+                    while True:
+                        await asyncio.sleep(8)
+                        updated_msg = await client.get_messages(user_id, message_ids=msg.id)
+                        if not updated_msg or not updated_msg.text:
+                            break
+                        if "🏁" in updated_msg.text:
+                            ep_results[ep_num] = {"html": updated_msg.text.html, "send_dm": False}
+                            break
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            print(f"❌ Error processing Episode {ep_num}: {e}")
+        finally:
+            # Always unblock the next episode in order, even if this episode failed
+            ep_events[ep_num].set()
+
+    async def ordered_publisher():
+        """Posts completed episodes strictly in ascending episode order."""
+        for ep_num in valid_eps:
+            await ep_events[ep_num].wait()
+            res = ep_results.get(ep_num)
+            if not res:
+                continue
+
+            if res.get("send_dm"):
+                await client.send_message(
+                    user_id, res["html"], parse_mode=ParseMode.HTML, disable_web_page_preview=True
+                )
+
+            if config.LOG_CHANNEL:
+                await client.send_message(
+                    int(config.LOG_CHANNEL), res["html"], parse_mode=ParseMode.HTML, disable_web_page_preview=True
+                )
+
+    try:
+        worker_tasks = [process_single_episode(ep) for ep in valid_eps]
+        await asyncio.gather(*worker_tasks, ordered_publisher())
+        await client.send_message(user_id, "🎉 **All requested episodes have been fully processed!**")
+    except asyncio.CancelledError:
+        await client.send_message(user_id, "🛑 **Scrape queue cancelled!**")
+        raise
 
 @Client.on_message(filters.text & filters.private & ~filters.regex(r"^/"))
 async def handle_text_inputs(client: Client, message: Message):

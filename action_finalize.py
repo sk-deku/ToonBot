@@ -111,15 +111,3 @@ if MONGO_URI and MONGO_URI.strip():
                 {"$set": {"initial_url": r["url"], "final_url": r["final_url"]}},
                 upsert=True,
             )
-
-# 3. Post to Log Channel (with retry)
-if LOG_CHANNEL and LOG_CHANNEL.strip():
-    post_telegram(
-        "sendMessage",
-        {
-            "chat_id": LOG_CHANNEL,
-            "text": msg,
-            "parse_mode": "HTML",
-            "disable_web_page_preview": True,
-        },
-    )
