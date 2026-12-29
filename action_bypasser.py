@@ -10,7 +10,13 @@ LINKS_JSON = os.environ.get("LINKS_JSON", "[]")
 QUALITY_INDEX = int(os.environ.get("QUALITY_INDEX", "0"))
 
 links_data = json.loads(LINKS_JSON) if LINKS_JSON else []
-TARGET_DOMAIN = "shrinki.cc"
+SHRINKME_DOMAINS = ("shrinki.cc", "shrinkme.click", "shrinkme.io", "shrinkme.site", "shrinkme.ink")
+
+
+def is_shrinkme_url(u: str) -> bool:
+    ul = (u or "").lower()
+    return "shrinkme." in ul or any(d in ul for d in SHRINKME_DOMAINS)
+
 
 os.makedirs("results", exist_ok=True)
 os.makedirs("screenshots", exist_ok=True)
@@ -77,7 +83,6 @@ def bypass_one():
         snap_counter = [0]
 
         def snap(label, save_html=False):
-            """Saves numbered screenshot (and optional HTML) at each step."""
             snap_counter[0] += 1
             prefix = f"screenshots/q{QUALITY_INDEX}_{snap_counter[0]:02d}_{label}"
             try:
@@ -140,7 +145,7 @@ def bypass_one():
                 return False
 
         # ==========================================
-        # STEP 1: Reach shrinki.cc from Toonworld
+        # STEP 1: Reach ShrinkMe (shrinki.cc / shrinkme.click / etc.) from Toonworld
         # ==========================================
         max_retries = 6
         main_handle = None
@@ -155,12 +160,14 @@ def bypass_one():
             try:
                 if attempt == 1:
                     sb.uc_open_with_reconnect(target_url, reconnect_time=3)
+                    main_handle = close_other_tabs()
                 else:
-                    sb.open(target_url)
+                    main_handle = close_other_tabs(main_handle)
+                    sb.execute_script("window.location.href = arguments[0];", target_url)
+                    sb.sleep(1.5)
             except Exception as e:
                 print(f"Open warning: {e}")
 
-            main_handle = close_other_tabs()
             if attempt == 1:
                 snap("step1_toonworld_opened")
 
@@ -176,7 +183,7 @@ def bypass_one():
                     try:
                         sb.driver.switch_to.window(h)
                         curr = sb.get_current_url()
-                        if TARGET_DOMAIN in curr:
+                        if is_shrinkme_url(curr):
                             main_handle = h
                             landed_url = curr
                             break
@@ -192,7 +199,7 @@ def bypass_one():
                 sb.driver.switch_to.window(main_handle)
 
                 curr_main = sb.get_current_url()
-                if curr_main.startswith("http") and "toonworld4all" not in curr_main and TARGET_DOMAIN not in curr_main:
+                if curr_main.startswith("http") and "toonworld4all" not in curr_main and not is_shrinkme_url(curr_main):
                     print(f"[{quality}] Landed on other shortener: {urlparse(curr_main).netloc}")
                     break
 
@@ -225,13 +232,13 @@ def bypass_one():
             if landed_url:
                 main_handle = close_other_tabs(main_handle)
                 print(f"[{quality}] Step 1 landed_url = {landed_url} (attempt {attempt})")
-                snap("step1_landed_shrinki")
+                snap("step1_landed_shrinkme")
                 break
-            close_other_tabs()
+            close_other_tabs(main_handle)
 
         if not landed_url:
             snap("step1_failed", save_html=True)
-            save_result(quality, target_url, status=f"❌ Failed to reach {TARGET_DOMAIN}")
+            save_result(quality, target_url, status="❌ Failed to reach ShrinkMe")
             return
 
         # ==========================================
@@ -356,7 +363,7 @@ def bypass_one():
                         try:
                             sb.driver.switch_to.window(h)
                             h_url = sb.get_current_url()
-                            if TARGET_DOMAIN not in h_url and not sb.is_element_present("#j-journey"):
+                            if not is_shrinkme_url(h_url) and not sb.is_element_present("#j-journey"):
                                 sb.driver.close()
                         except Exception:
                             pass
@@ -508,7 +515,7 @@ def bypass_one():
                         if not curr_step_now and curr_url_now != prev_url:
                             transitioned = True
                             break
-                        if TARGET_DOMAIN in curr_url_now or "shrinkme" in curr_url_now.lower():
+                        if is_shrinkme_url(curr_url_now):
                             transitioned = True
                             break
                     except Exception:
@@ -523,7 +530,7 @@ def bypass_one():
                 break
 
         # ==========================================
-        # STEP 5: Single Clean Click on Get Link -> /verify/ -> HubCloud / Filepress / GDFlix
+        # STEP 5: Single Clean Click on Get Link -> /verify/ -> HubCloud / Mega / GDFlix / Filepress
         # ==========================================
         snap("step5_final_page_entered")
 
@@ -560,8 +567,8 @@ def bypass_one():
         print(f"[{quality}] Unlocked a.get-link href = {verify_href}")
 
         target_hosts = (
-            "hubcloud", "filepress", "gdflix", "appdrive", "vcloud",
-            "gofile", "drive.google", "mega.nz", "mediafire", "pixeldrain", "gdtot"
+            "hubcloud", "mega.nz", "mega.co", "filepress", "gdflix", "appdrive",
+            "vcloud", "gofile", "drive.google", "mediafire", "pixeldrain", "gdtot"
         )
         ad_keywords = (
             "hai8g", "srchtopdeals", "dd133", "adsboosters",
@@ -603,8 +610,9 @@ def bypass_one():
 
         for tick in range(50):
             sb.sleep(0.5)
+            handles = list(sb.driver.window_handles)
 
-            for h in list(sb.driver.window_handles):
+            for h in handles:
                 try:
                     sb.driver.switch_to.window(h)
                     curr = sb.get_current_url()
@@ -684,7 +692,7 @@ def bypass_one():
                         sb.driver.switch_to.window(h)
                         h_low = sb.get_current_url().lower()
                         if any(ad in h_low for ad in ad_keywords) or (
-                            "shrinki" not in h_low and "shrinkme" not in h_low and "toonworld4all" not in h_low and not any(host in h_low for host in target_hosts)
+                            not is_shrinkme_url(h_low) and "toonworld4all" not in h_low and not any(host in h_low for host in target_hosts)
                         ):
                             sb.driver.close()
                     except Exception:
@@ -699,8 +707,7 @@ def bypass_one():
                     m_low = curr_m.lower()
                     if (
                         curr_m.startswith("http")
-                        and TARGET_DOMAIN not in m_low
-                        and "shrinkme" not in m_low
+                        and not is_shrinkme_url(m_low)
                         and "toonworld4all" not in m_low
                         and not any(ad in m_low for ad in ad_keywords)
                     ):
