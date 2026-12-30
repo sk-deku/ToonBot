@@ -242,15 +242,20 @@ def bypass_one():
             return
 
         # ==========================================
+# ==========================================
         # STEP 2: Pass Cloudflare Interstitial (If Shown)
         # ==========================================
+        sb.sleep(3)  # Let shrinkme.click finish initial render / auto-check
+
         for cf_i in range(4):
             try:
                 title = sb.get_title().lower()
             except Exception:
                 title = ""
 
-            if sb.is_element_present("#invisibleCaptchaShortlink") or "shrinkme" in title:
+            print(f"[{quality}] Step 2 check {cf_i+1}/4 | title={title!r} | url={sb.get_current_url()}")
+
+            if sb.is_element_present("#invisibleCaptchaShortlink"):
                 break
 
             is_cf_interstitial = (
@@ -258,18 +263,40 @@ def bypass_one():
                 or sb.is_element_present("#challenge-running")
                 or sb.is_element_present("#challenge-stage")
             )
+            if not is_cf_interstitial and "shrinkme" in title:
+                break
+
             if not is_cf_interstitial:
-                sb.sleep(1.5)
+                sb.sleep(2)
                 continue
 
             snap(f"step2_interstitial_before_{cf_i+1}")
-            try:
-                sb.uc_gui_click_captcha()
-            except Exception:
-                pass
-            sb.sleep(3)
-            main_handle = close_other_tabs(main_handle)
+
+            # Only click if a Turnstile/challenge widget is actually visible (don't blindly click auto-JS check)
+            if sb.is_element_visible('iframe[src*="challenges.cloudflare.com"]') or sb.is_element_visible("#challenge-stage"):
+                try:
+                    sb.uc_gui_click_captcha()
+                except Exception:
+                    pass
+
+            # Poll up to 10s for Cloudflare interstitial to clear before retrying
+            cleared = False
+            for _ in range(20):
+                sb.sleep(0.5)
+                main_handle = close_other_tabs(main_handle)
+                try:
+                    t_now = sb.get_title().lower()
+                except Exception:
+                    t_now = ""
+                if sb.is_element_present("#invisibleCaptchaShortlink") or (
+                    "shrinkme" in t_now and "just a moment" not in t_now
+                ):
+                    cleared = True
+                    break
+
             snap(f"step2_interstitial_after_{cf_i+1}")
+            if cleared:
+                break
 
         try:
             sb.wait_for_element_present("#invisibleCaptchaShortlink", timeout=12)
